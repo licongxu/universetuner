@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# OpenAI-compatible LLM server for this TPU.
+# Wraps `vllm serve`. Extra arguments are passed through.
+#
+#   ./serve
+#   ./serve --port 8080 --max-model-len 4096
+#   ./serve --model "$HOME/local_llm_model/gemma-4-E2B-it" --tp 1
+#   ./serve -- --enable-prefix-caching
+set -euo pipefail
+
+DEFAULT_MODEL="${HOME}/local_llm_model/gemma-4-E2B-it"
+
+MODEL="${UNIVERSETUNER_MODEL:-$DEFAULT_MODEL}"
+HOST="${UNIVERSETUNER_HOST:-0.0.0.0}"
+PORT="${UNIVERSETUNER_PORT:-8000}"
+MAX_MODEL_LEN="${UNIVERSETUNER_MAX_MODEL_LEN:-8192}"
+TP="${UNIVERSETUNER_TP:-1}"
+DTYPE="${UNIVERSETUNER_DTYPE:-bfloat16}"
+MEMORY="${UNIVERSETUNER_MEMORY:-0.90}"
+SERVED_NAME="${UNIVERSETUNER_SERVED_NAME:-}"
+EXTRA=()
+
+usage() {
+  cat <<EOF
+Usage: ./serve [options] [-- extra vllm serve args]
+
+Start an OpenAI-compatible server with vllm serve.
+Defaults target the local Gemma 4 E2B checkpoint on this single-chip TPU.
+
+Options:
+  --model PATH           Model directory or Hugging Face id
+                         (default: ${DEFAULT_MODEL})
+  --name NAME            Name clients send as "model"
+                         (default: directory name)
+  --host HOST            Bind address (default: ${HOST})
+  --port PORT            Bind port (default: ${PORT})
+  --max-model-len N      Context length (default: ${MAX_MODEL_LEN})
+  --tp N                 Tensor parallel size (default: ${TP})
+  --dtype DTYPE          Weight dtype (default: ${DTYPE})
+  --memory FRACTION      HBM fraction for weights and KV cache (default: ${MEMORY})
+  -h, --help             Show this help
+
+Anything else is forwarded to vllm serve. Put vLLM-only flags after --.
+
+Environment overrides: UNIVERSETUNER_MODEL, UNIVERSETUNER_HOST,
+UNIVERSETUNER_PORT, UNIVERSETUNER_MAX_MODEL_LEN, UNIVERSETUNER_TP,
+UNIVERSETUNER_DTYPE, UNIVERSETUNER_MEMORY, UNIVERSETUNER_SERVED_NAME.
+
+A local model directory is served offline. Set HF_HUB_OFFLINE=0 to allow Hub access.
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --model)
+      MODEL="$2"
+      shift 2
+      ;;
+    --name|--served-model-name)
+      SERVED_NAME="$2"
+      shift 2
+      ;;
+    --host)
+      HOST="$2"
+      shift 2
+      ;;
+    --port)
+      PORT="$2"
+      shift 2
+      ;;
+    --max-model-len|--max-len)
+      MAX_MODEL_LEN="$2"
+      shift 2
+      ;;
+    --tp|--tensor-parallel-size)
+      TP="$2"
+      shift 2
+      ;;
+    --dtype)
+      DTYPE="$2"
+      shift 2
+      ;;
+    --memory|--gpu-memory-utilization)
+      MEMORY="$2"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      EXTRA+=("$@")
+      break
+      ;;
+    *)
+      EXTRA+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ -z "$SERVED_NAME" ]]; then
+  SERVED_NAME="$(basename "$MODEL")"
+fi
+
+if [[ -x "${HOME}/envs/tpu_rl/bin/vllm" ]]; then
+  VLLM="${HOME}/envs/tpu_rl/bin/vllm"
+elif command -v vllm >/dev/null 2>&1; then
+  VLLM="$(command -v vllm)"
+else
+  echo "vllm was not found. Expected ${HOME}/envs/tpu_rl/bin/vllm" >&2
+  exit 1
+fi
+
+if [[ -d "$MODEL" ]]; then
+  export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
+  export TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}"
+fi
+
+exec "$VLLM" serve "$MODEL" \
+  --host "$HOST" \
+  --port "$PORT" \
+  --served-model-name "$SERVED_NAME" \
+  --max-model-len "$MAX_MODEL_LEN" \
+  --tensor-parallel-size "$TP" \
+  --dtype "$DTYPE" \
+  --gpu-memory-utilization "$MEMORY" \
+  "${EXTRA[@]}"
