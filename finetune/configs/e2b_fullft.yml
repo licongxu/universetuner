@@ -1,0 +1,31 @@
+# Shared Gemma 4 E2B full-parameter recipe for one v6e chip (32GB HBM).
+# Experiment files extend this. MaxText merges base.yml from the MaxText checkout.
+
+base_config: "base.yml"
+
+model_name: gemma4-e2b
+dtype: bfloat16
+weight_dtype: bfloat16
+grad_dtype: bfloat16
+opt_type: sgd
+learning_rate: 2.0e-5
+
+per_device_batch_size: 1
+remat_policy: full
+num_vocab_tiling: 8
+scan_layers: false
+use_multimodal: false
+
+ici_data_parallelism: 1
+ici_fsdp_parallelism: 1
+ici_tensor_parallelism: 1
+
+tokenizer_type: huggingface
+tokenizer_path: ${oc.env:HOME}/local_llm_model/gemma-4-E2B-it
+
+base_output_directory: ${oc.env:HOME}/local_llm_model/gemma-4-E2B-it_checkpoints/runs
+load_parameters_path: ${oc.env:HOME}/local_llm_model/gemma-4-E2B-it_checkpoints/converted/0/items
+metrics_file: ${oc.env:HOME}/local_llm_model/gemma-4-E2B-it_checkpoints/runs/${run_name}/metrics.jsonl
+
+lora:
+  enable_lora: false

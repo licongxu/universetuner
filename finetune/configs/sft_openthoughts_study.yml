@@ -1,0 +1,10 @@
+# Experiment 1 study run. Same data as sft_openthoughts.yml at 1024 tokens
+# for 1000 steps. Move max_target_length to 2048 only after 1024 fits.
+
+base_config: "sft_openthoughts.yml"
+
+run_name: e2b-ot-sft-s1024
+max_target_length: 1024
+steps: 1000
+checkpoint_period: 1000
+max_num_checkpoints_to_keep: 1

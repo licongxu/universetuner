@@ -1,0 +1,24 @@
+# Experiment 1 debug. OpenThoughts-114k default split, 512 tokens, 100 steps.
+# This length cuts off most assistant traces. Use sft_openthoughts_study.yml
+# after this run fits in 32GB.
+
+base_config: "e2b_fullft.yml"
+
+run_name: e2b-ot-sft-s512
+dataset_type: hf
+use_sft: true
+sft_train_on_completion_only: true
+packing: true
+
+hf_path: open-thoughts/OpenThoughts-114k
+train_split: train
+train_data_columns: ["system", "conversations"]
+formatting_func_path: finetune.openthoughts.format_openthoughts
+
+max_target_length: 512
+steps: 100
+eval_interval: -1
+enable_checkpointing: true
+checkpoint_period: 100
+max_num_checkpoints_to_keep: 1
+async_checkpointing: false

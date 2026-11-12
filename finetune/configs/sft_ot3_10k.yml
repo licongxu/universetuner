@@ -1,0 +1,43 @@
+# Gemma 4 E2B full-parameter SFT on a fixed 10,000-row OpenThoughts3 sample.
+# The jsonl already contains five shuffled copies, so num_epoch stays 1.
+# Batch size is 1: 50,000 examples, 50,000 steps, 10,000 steps per epoch.
+#
+# This chip has 31.2 GiB. One bf16 copy of the weights is 8.62 GiB.
+# AdamW needs four copies (34.5 GiB). SGD gradient accumulation needs three
+# (weights, live grads, and the accumulator); that third copy is the 8.75 GiB
+# allocation that failed with 7.06 GiB free. SGD with batch 1 keeps two copies,
+# which is the setup that already finished 1,000 steps here.
+
+base_config: "e2b_fullft.yml"
+
+run_name: e2b-ot3-10k-s1024-e5
+dataset_type: hf
+use_sft: true
+sft_train_on_completion_only: true
+packing: false
+
+hf_path: json
+hf_train_files: /mnt/data/datasets/openthoughts3_10k_seed0_5epochs.jsonl
+train_split: train
+train_data_columns: ["conversations"]
+formatting_func_path: finetune.openthoughts.format_openthoughts
+enable_data_shuffling: false
+num_epoch: 1
+
+max_target_length: 1024
+per_device_batch_size: 1
+gradient_accumulation_steps: 1
+
+opt_type: sgd
+learning_rate: 4.0e-5
+lr_schedule_type: cosine
+warmup_steps_fraction: 0.10
+optimizer_memory_host_offload: false
+
+steps: 50000
+eval_interval: -1
+enable_checkpointing: true
+save_checkpoint_on_start: false
+checkpoint_period: 10000
+max_num_checkpoints_to_keep: 1
+async_checkpointing: false

@@ -1,0 +1,10 @@
+# Experiment 0. Synthetic data, 256 tokens, 10 steps. No checkpoint write.
+
+base_config: "e2b_fullft.yml"
+
+run_name: e2b-fullft-smoke
+dataset_type: synthetic
+max_target_length: 256
+steps: 10
+enable_checkpointing: false
+eval_interval: -1

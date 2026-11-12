@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# GPQA Diamond on the raw Gemma 4 E2B and each SFT checkpoint.
+#
+# Run this in tmux after the fine-tune process has exited. It uses the one
+# TPU chip, so it refuses to start while train_sft is still running.
+#
+#   tmux
+#   ~/software/universetuner/scripts/bench_gpqa_checkpoints
+#
+# Settings match the 2026-09-29 run that scored the full 198 questions with
+# zero truncated replies (accuracy 0.4545):
+#   thinking on, seed 0, concurrency 64, server context 8192,
+#   temperature 1.0, top_p 0.95, top_k 64 (client defaults).
+# Do not pass --max-tokens. A cap of 4096 cut the thinking trace and left
+# answers with no letter. Omitting the cap lets each reply stop on its own,
+# or only when the 8192-token server window is full.
+#
+# Sampling is not seeded: this server rejects a per-request seed. The three
+# repeats share the same questions and the same choice order (seed 0) and
+# differ only in the sampled tokens. The reported number is the mean of the
+# three accuracies.
+#
+# Checkpoints are Orbax. Each one is exported to Hugging Face, served, scored
+# three times, then the server is stopped. The raw model is the original
+# Hugging Face directory and is not converted.
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MAXTEXT_ROOT="${MAXTEXT_ROOT:-${HOME}/software/maxtext}"
+PY="${HOME}/envs/tpu_rl/bin/python"
+RUN_CKPTS="${HOME}/local_llm_model/gemma-4-E2B-it_checkpoints/runs/e2b-ot3-10k-s1024-e5/checkpoints"
+KEPT_CKPTS="${HOME}/local_llm_model/gemma-4-E2B-it_checkpoints/gpqa_ckpts"
+HF_BASE="${HOME}/local_llm_model/gemma-4-E2B-it"
+HF_EXPORTS="/mnt/data/local_llm_model/gemma-4-E2B-it_checkpoints/hf_exports"
+RESULTS="${ROOT}/benchmark_results/gpqa_diamonds/sft_epochs"
+STEPS=(10000 20000 30000)
+REPEATS=3
+PORT=8000
+SERVE_PID=""
+
+export PYTHONPATH="${MAXTEXT_ROOT}/src:${ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
+export TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}"
+
+stop_server() {
+  if [[ -n "${SERVE_PID}" ]] && kill -0 "${SERVE_PID}" 2>/dev/null; then
+    kill "${SERVE_PID}" 2>/dev/null || true
+    wait "${SERVE_PID}" 2>/dev/null || true
+  fi
+  SERVE_PID=""
+  # vllm serve is replaced by the python process; clear anything still bound.
+  if command -v fuser >/dev/null 2>&1; then
+    fuser -k "${PORT}/tcp" >/dev/null 2>&1 || true
+  fi
+}
+
+trap stop_server EXIT
+
+if pgrep -f "maxtext.trainers.post_train.sft.train_sft" >/dev/null; then
+  echo "train_sft is still running. Start this after it exits." >&2
+  exit 1
+fi
+
+mkdir -p "${KEPT_CKPTS}" "${HF_EXPORTS}" "${RESULTS}"
+
+checkpoint_dir() {
+  local step="$1"
+  local live="${RUN_CKPTS}/${step}"
+  local kept="${KEPT_CKPTS}/step${step}"
+  if [[ -f "${live}/commit_success.txt" ]]; then
+    if [[ ! -f "${kept}/commit_success.txt" ]]; then
+      echo "preserving step ${step}" >&2
+      cp -a "${live}" "${kept}"
+    fi
+    printf '%s\n' "${live}"
+    return 0
+  fi
+  if [[ -f "${kept}/commit_success.txt" ]]; then
+    printf '%s\n' "${kept}"
+    return 0
+  fi
+  echo "missing checkpoint for step ${step}" >&2
+  echo "looked in ${live} and ${kept}" >&2
+  return 1
+}
+
+echo "checking checkpoints"
+for step in "${STEPS[@]}"; do
+  checkpoint_dir "${step}" >/dev/null
+done
+
+# The SFT checkpoint is text-only. vLLM still builds the multimodal Gemma 4
+# module, so vision weights and the unused shared-layer key norms have to be
+# copied from the original Hugging Face file or load_model refuses to start.
+fill_frozen_weights() {
+  local dest="$1"
+  echo "filling frozen weights in ${dest}" >&2
+  "${PY}" - "${dest}" "${HF_BASE}/model.safetensors" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from safetensors import safe_open
+from safetensors.torch import save_file
+
+dest = Path(sys.argv[1])
+base_path = sys.argv[2]
+index_path = dest / "model.safetensors.index.json"
+index = json.loads(index_path.read_text())
+weight_map = index["weight_map"]
+shard_name = "model-base-frozen.safetensors"
+with safe_open(base_path, framework="pt") as handle:
+    missing = [key for key in handle.keys() if key not in weight_map]
+    if not missing:
+        print(f"frozen weights already present in {dest}", file=sys.stderr)
+        raise SystemExit(0)
+    tensors = {key: handle.get_tensor(key) for key in missing}
+save_file(tensors, str(dest / shard_name))
+added = 0
+for key, value in tensors.items():
+    weight_map[key] = shard_name
+    added += value.numel() * value.element_size()
+index.setdefault("metadata", {})
+index["metadata"]["total_size"] = index["metadata"].get("total_size", 0) + added
+index_path.write_text(json.dumps(index, indent=2) + "\n")
+print(f"added {len(tensors)} frozen tensors to {dest / shard_name}", file=sys.stderr)
+PY
+}
+
+export_hf() {
+  local step="$1"
+  local src params dest
+  src="$(checkpoint_dir "${step}")"
+  params="${src}/model_params"
+  dest="${HF_EXPORTS}/step${step}"
+  if [[ -f "${dest}/model.safetensors" || -f "${dest}/model.safetensors.index.json" ]]; then
+    echo "hf export exists: ${dest}" >&2
+  else
+    if [[ ! -f "${params}/commit_success.txt" && ! -d "${params}/ocdbt.process_0" ]]; then
+      echo "model_params missing under ${src}" >&2
+      return 1
+    fi
+    echo "exporting step ${step} to ${dest}" >&2
+    "${PY}" -m maxtext.checkpoint_conversion.to_huggingface \
+      "${MAXTEXT_ROOT}/src/maxtext/configs/base.yml" \
+      model_name=gemma4-e2b \
+      scan_layers=false \
+      use_multimodal=false \
+      weight_dtype=bfloat16 \
+      load_parameters_path="${params}" \
+      base_output_directory="${dest}" \
+      --hf_model_path="${HF_BASE}"
+  fi
+  fill_frozen_weights "${dest}"
+  printf '%s\n' "${dest}"
+}
+
+wait_for_server() {
+  local i
+  for i in $(seq 1 180); do
+    if curl -sf "http://127.0.0.1:${PORT}/v1/models" >/dev/null; then
+      return 0
+    fi
+    if [[ -n "${SERVE_PID}" ]] && ! kill -0 "${SERVE_PID}" 2>/dev/null; then
+      echo "server exited before it was ready" >&2
+      return 1
+    fi
+    sleep 5
+  done
+  echo "server did not become ready" >&2
+  return 1
+}
+
+start_server() {
+  local model_path="$1"
+  local served_name="$2"
+  stop_server
+  echo "serving ${served_name} from ${model_path}"
+  "${ROOT}/serve" \
+    --model "${model_path}" \
+    --name "${served_name}" \
+    --port "${PORT}" \
+    --max-model-len 8192 \
+    --dtype bfloat16 \
+    --memory 0.90 \
+    >"${RESULTS}/${served_name}.serve.log" 2>&1 &
+  SERVE_PID=$!
+  wait_for_server
+}
+
+score_once() {
+  local served_name="$1"
+  local repeat="$2"
+  local output="${RESULTS}/${served_name}_rep${repeat}.json"
+  # No --max-tokens: a numeric cap truncates the thinking trace.
+  "${ROOT}/scripts/eval_gpqa" \
+    --all \
+    --seed 0 \
+    --concurrency 64 \
+    --model "${served_name}" \
+    --base-url "http://127.0.0.1:${PORT}/v1" \
+    --output "${output}"
+  "${PY}" - "${output}" <<'PY'
+import json, sys
+payload = json.load(open(sys.argv[1]))
+print(
+    f"accuracy {payload['accuracy']:.4f}  "
+    f"truncated {payload['truncated']} of {payload['count']}"
+)
+if payload["truncated"]:
+    print("WARNING: some replies hit the context window and have no finished answer")
+PY
+}
+
+bench_model() {
+  local model_path="$1"
+  local served_name="$2"
+  local repeat
+  start_server "${model_path}" "${served_name}"
+  for repeat in $(seq 1 "${REPEATS}"); do
+    echo "=== ${served_name} repeat ${repeat}/${REPEATS} ==="
+    score_once "${served_name}" "${repeat}"
+  done
+  stop_server
+}
+
+results_complete() {
+  local name="$1"
+  local repeat
+  for repeat in $(seq 1 "${REPEATS}"); do
+    [[ -f "${RESULTS}/${name}_rep${repeat}.json" ]] || return 1
+  done
+}
+
+if results_complete "gemma-4-E2B-it"; then
+  echo "gemma-4-E2B-it already has ${REPEATS} results, skipping"
+else
+  bench_model "${HF_BASE}" "gemma-4-E2B-it"
+fi
+
+for step in "${STEPS[@]}"; do
+  if results_complete "step${step}"; then
+    echo "step${step} already has ${REPEATS} results, skipping"
+    continue
+  fi
+  export_dir="$(export_hf "${step}")"
+  bench_model "${export_dir}" "step${step}"
+done
+
+echo
+echo "======== mean of ${REPEATS} repeats ========"
+"${PY}" - "${RESULTS}" <<'PY'
+import json
+import statistics
+from pathlib import Path
+import sys
+
+results = Path(sys.argv[1])
+names = ["gemma-4-E2B-it"] + [f"step{step}" for step in (10000, 20000, 30000)]
+summary = results / "summary.txt"
+lines = [f"{'checkpoint':<16} {'mean_accuracy':>14} {'accuracies':<24} truncated"]
+for name in names:
+    rows = []
+    for repeat in (1, 2, 3):
+        path = results / f"{name}_rep{repeat}.json"
+        payload = json.loads(path.read_text())
+        rows.append(payload)
+    accuracies = [row["accuracy"] for row in rows]
+    truncated = [row["truncated"] for row in rows]
+    rendered = " ".join(f"{value:.4f}" for value in accuracies)
+    lines.append(
+        f"{name:<16} {statistics.mean(accuracies):>14.4f} {rendered:<24} {truncated}"
+    )
+text = "\n".join(lines) + "\n"
+summary.write_text(text)
+print(text, end="")
+print(f"wrote {summary}")
+PY

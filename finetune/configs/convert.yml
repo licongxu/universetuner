@@ -1,0 +1,11 @@
+# Hugging Face gemma-4-E2B-it -> MaxText Orbax.
+# finetune/run convert writes step 0 under base_output_directory.
+# Training then loads <that directory>/0/items.
+
+base_config: "base.yml"
+
+model_name: gemma4-e2b
+run_name: gemma4-e2b-it
+scan_layers: false
+use_multimodal: false
+base_output_directory: ${oc.env:HOME}/local_llm_model/gemma-4-E2B-it_checkpoints/converted

@@ -1,0 +1,1996 @@
+{
+  "benchmark": "gpqa_diamond",
+  "count": 198,
+  "accuracy": 0.2424,
+  "aggregate_tokens_per_s": 4184.4,
+  "wall_seconds": 45.99,
+  "requested_concurrency": 198,
+  "achieved_concurrency": 187.2,
+  "mean_tokens_per_s": 22.3,
+  "model": "gemma-4-E2B-it",
+  "seed": 0,
+  "max_tokens": 1024,
+  "limit": "all",
+  "scores": [
+    {
+      "record_id": "rec06pnAkLOr2t2mp",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.87,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rec0Arme2jcXQZnAW",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.92,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rec0wZvZgiz320KRs",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.95,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rec0yTRmO1o1xCA6H",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 753,
+      "seconds": 34.68,
+      "tokens_per_s": 21.7
+    },
+    {
+      "record_id": "rec1zl5LvaatzGhFt",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.25,
+      "tokens_per_s": 22.6
+    },
+    {
+      "record_id": "rec260hNUCEj109Dj",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.97,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rec2UlKqC6RFHdcro",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.88,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rec2ZTsqazBZ3LTWZ",
+      "domain": "Biology",
+      "pred": "D",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.89,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rec2fsnzUuvNtUYK8",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.97,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rec4JrWy7Il8ho5vk",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 890,
+      "seconds": 40.43,
+      "tokens_per_s": 22.0
+    },
+    {
+      "record_id": "rec4L69T0Y1AS4AFS",
+      "domain": "Biology",
+      "pred": "D",
+      "gold": "D",
+      "correct": true,
+      "completion_tokens": 998,
+      "seconds": 44.43,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rec4UqStf9WUVif1f",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.97,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rec4r4KWNLrT7g2kR",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.96,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rec527dNeEtWJrYNl",
+      "domain": "Biology",
+      "pred": "B",
+      "gold": "B",
+      "correct": true,
+      "completion_tokens": 587,
+      "seconds": 26.81,
+      "tokens_per_s": 21.9
+    },
+    {
+      "record_id": "rec5eA17Qr1ucNLUf",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "D",
+      "correct": true,
+      "completion_tokens": 954,
+      "seconds": 43.16,
+      "tokens_per_s": 22.1
+    },
+    {
+      "record_id": "rec5rjeLsEq5Fg7Oj",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.49,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rec7C06XOB2h298ue",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.93,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rec7qmSnbud4FHSqL",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.9,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rec8nshandHARTkrg",
+      "domain": "Chemistry",
+      "pred": "B",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 957,
+      "seconds": 42.74,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "rec8y3ZrBOcLgNEkE",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "D",
+      "correct": true,
+      "completion_tokens": 701,
+      "seconds": 31.88,
+      "tokens_per_s": 22.0
+    },
+    {
+      "record_id": "rec9GugrngvsQR99A",
+      "domain": "Chemistry",
+      "pred": "B",
+      "gold": "B",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.49,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rec9ubQihAh6g9bft",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.53,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recA1i5ZAh0Uzclxp",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.54,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recAAJoHMW45Lv5je",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.54,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recBGxVySx1pkrO1i",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 931,
+      "seconds": 41.69,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recBXlqrZUCR897It",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.54,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recBtVK8rBVtIlXDq",
+      "domain": "Biology",
+      "pred": "A",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 951,
+      "seconds": 42.57,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recCJJOeBGERaHYax",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.58,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recD8oX1KevFbl7bL",
+      "domain": "Biology",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.58,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recDDxpS9s8cwkqfq",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.58,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recDj2Y2BbtV02Wv5",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.59,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recDytVnNYZe2HuUU",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.58,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recEmTBhx2hgw6tPQ",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.61,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recFaL6j8UMhutXrc",
+      "domain": "Chemistry",
+      "pred": "D",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.61,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recG1ljJQcVy6CbSl",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.6,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recGFKDUd8qgz81Zl",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 861,
+      "seconds": 38.81,
+      "tokens_per_s": 22.2
+    },
+    {
+      "record_id": "recGFNRVl1qBZGwyU",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.61,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recHVUd2DkoKfedJZ",
+      "domain": "Chemistry",
+      "pred": "B",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.61,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recI1ls9OXdxatHQn",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.6,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recIDiDKKrN61Auyr",
+      "domain": "Chemistry",
+      "pred": "B",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 607,
+      "seconds": 27.86,
+      "tokens_per_s": 21.8
+    },
+    {
+      "record_id": "recIIUynGGpsGEYuo",
+      "domain": "Physics",
+      "pred": "B",
+      "gold": "B",
+      "correct": true,
+      "completion_tokens": 989,
+      "seconds": 44.18,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recIMcQfaQNa6vzsT",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.62,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recINSFEYLCyyd08m",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.64,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recIOlKBsOeEcgkA1",
+      "domain": "Biology",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 953,
+      "seconds": 42.73,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recIj8lR4tuDgrHou",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.62,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recIlghoOw5VbY4Zh",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.63,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recJJcOHhFeSaRpl4",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.62,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recJZ3QEfRKjYw9a7",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.62,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recK9F5aqdaybl8bb",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.64,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recKcjTwONILZqHAX",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "D",
+      "correct": true,
+      "completion_tokens": 583,
+      "seconds": 26.89,
+      "tokens_per_s": 21.7
+    },
+    {
+      "record_id": "recKm6LNWykGapmCr",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.65,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recKv4hFyNpViUXnL",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.64,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recL9MFV5zmdlle5T",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.67,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recLAgwx9vbgB5EHk",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.65,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recLSzwBUS3olCjhl",
+      "domain": "Chemistry",
+      "pred": "D",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.68,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recLrRirj7iXoB0rU",
+      "domain": "Physics",
+      "pred": "B",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.68,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recN4DY9Q5V03glmQ",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.67,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recNAiPUKOulQbKVP",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 537,
+      "seconds": 24.94,
+      "tokens_per_s": 21.5
+    },
+    {
+      "record_id": "recNFJjE5PPTqVJGv",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.67,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recNu3MXkvWUzHZr9",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.7,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recNuT2oSnO86bxOx",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.69,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recO3hvCWRGiG0odN",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.71,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recOYsaYs6RmtlTDy",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.69,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recOkA2zsy4GSMD9R",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.69,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recOvqPKUtyy9ISA1",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.71,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recPL4ZPpVYxgMu57",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 671,
+      "seconds": 30.84,
+      "tokens_per_s": 21.8
+    },
+    {
+      "record_id": "recPSTGXK3P39yNYT",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.73,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recPzW1WqRnPs57D6",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.76,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recQ8oxSY2aCwFRS8",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.72,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recQiWOxhkXRz9NVE",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 893,
+      "seconds": 40.42,
+      "tokens_per_s": 22.1
+    },
+    {
+      "record_id": "recRTiyaRymerDJ4y",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.74,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recRgabRzMaEoBRcM",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.78,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recS48OsU6kVadBPW",
+      "domain": "Physics",
+      "pred": "B",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.75,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recSBcGLPatKb3Ygu",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.79,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recTs7qzfJs6kfLUK",
+      "domain": "Biology",
+      "pred": "D",
+      "gold": "D",
+      "correct": true,
+      "completion_tokens": 1017,
+      "seconds": 45.58,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recUBgVlkKzcRPDdK",
+      "domain": "Biology",
+      "pred": "B",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 610,
+      "seconds": 28.26,
+      "tokens_per_s": 21.6
+    },
+    {
+      "record_id": "recUOePh79cp4T2Bg",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.77,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recV1nqYQvpII94oC",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.87,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recVEXvhYxAhELVqB",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.76,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recVvpD8miVjmmyfe",
+      "domain": "Biology",
+      "pred": "C",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.77,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recWPMm91mGDLXONm",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.85,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recWxGU8Q4YReJ1tb",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.82,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recWzUUYBN0NuXO2k",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.78,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recXsuOHRBLcyenF2",
+      "domain": "Physics",
+      "pred": "B",
+      "gold": "B",
+      "correct": true,
+      "completion_tokens": 544,
+      "seconds": 25.38,
+      "tokens_per_s": 21.4
+    },
+    {
+      "record_id": "recXvQ6gWAmyakrpD",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.81,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recYA3LPsCvF1fTMI",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 963,
+      "seconds": 43.39,
+      "tokens_per_s": 22.2
+    },
+    {
+      "record_id": "recYOzCsevNz61Lyn",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.83,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recYt8xx80OTyDsL0",
+      "domain": "Biology",
+      "pred": "D",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 497,
+      "seconds": 23.28,
+      "tokens_per_s": 21.3
+    },
+    {
+      "record_id": "recZ13cwgDQf9jRd9",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.7,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recZSGUkn56v9kEp1",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.8,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recZWeueB7lSPR6wN",
+      "domain": "Chemistry",
+      "pred": "D",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.82,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recZbxrocrxh9YENH",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.8,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recZdZxsN0AxDx0pB",
+      "domain": "Biology",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.72,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recZt4x514UQNnsgy",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.75,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "reca44yABeO2fx7UB",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.76,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recaXdGn3FAIkxLGM",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.79,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recafnH3RRnMBXEb1",
+      "domain": "Biology",
+      "pred": "B",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 788,
+      "seconds": 35.95,
+      "tokens_per_s": 21.9
+    },
+    {
+      "record_id": "recakFKZioXUuldcd",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.79,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recb2M22zaD3tL6Qc",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.83,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recb4cGsC6BJUCU3V",
+      "domain": "Chemistry",
+      "pred": "D",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.76,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "reccOKzFNmyqeJ6ry",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 901,
+      "seconds": 40.79,
+      "tokens_per_s": 22.1
+    },
+    {
+      "record_id": "reccVFW11Elovnf8T",
+      "domain": "Biology",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1001,
+      "seconds": 44.95,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recclFbsjbaiVVnnV",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.8,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recdya6FuYraBU5Rh",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.84,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "receYQxnUBvxPcvbQ",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.82,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "receo3UUzRvWCqyfA",
+      "domain": "Chemistry",
+      "pred": "B",
+      "gold": "B",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.86,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recf6ayQmL1SxKbvW",
+      "domain": "Biology",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 650,
+      "seconds": 30.09,
+      "tokens_per_s": 21.6
+    },
+    {
+      "record_id": "recgI6tUQ7RLJRWGx",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.91,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recgM7o1tcc7tP778",
+      "domain": "Physics",
+      "pred": "B",
+      "gold": "B",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.89,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recgXxEgllSGEpELP",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.89,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rechKl68Uc6H7vU0N",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.92,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rechgQucGlrnt8KRV",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.9,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "rechtUKxC6G67H7Pr",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.92,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recihePFulRgNKsIn",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1020,
+      "seconds": 45.71,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "reciuppdQde4FGX1z",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.93,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recjJ54TXc04enRkZ",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.88,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recjgMJaMxz4ESDF2",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.88,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "reck1zKeCssmN82Ga",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.86,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "reck4G4xxv3YnpbtQ",
+      "domain": "Chemistry",
+      "pred": "B",
+      "gold": "B",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.91,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "reckYqR92oJkqJXkE",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.94,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "reckl6PkaEMWM50yZ",
+      "domain": "Chemistry",
+      "pred": "B",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.84,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recl1UtgTVKishAq4",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.94,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recmI7EiLv72PxmYK",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.93,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recmkvk6EFAmqyMxR",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "D",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.9,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recmwwQJnx7ll7bqL",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.83,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recn3NhOhqAPLda16",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.96,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recnGEpF1srQpaqWq",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.31,
+      "tokens_per_s": 22.6
+    },
+    {
+      "record_id": "recnTTKdBzfuoZ7w7",
+      "domain": "Biology",
+      "pred": "C",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1022,
+      "seconds": 45.27,
+      "tokens_per_s": 22.6
+    },
+    {
+      "record_id": "recnawZPumSCLMVgp",
+      "domain": "Chemistry",
+      "pred": "B",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.15,
+      "tokens_per_s": 22.7
+    },
+    {
+      "record_id": "recnjViFrqlZNL3fY",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.35,
+      "tokens_per_s": 22.6
+    },
+    {
+      "record_id": "reco8WSc71p8zAv4q",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.44,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recooG6bivTUJpDBz",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.19,
+      "tokens_per_s": 22.7
+    },
+    {
+      "record_id": "recoy9ZLBsc7HIRBy",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.35,
+      "tokens_per_s": 22.6
+    },
+    {
+      "record_id": "recpJmTOXx6T48nDJ",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.27,
+      "tokens_per_s": 22.6
+    },
+    {
+      "record_id": "recpki12iG9RUGrz9",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.31,
+      "tokens_per_s": 22.6
+    },
+    {
+      "record_id": "recqFDvYKKRmbnoUb",
+      "domain": "Physics",
+      "pred": "B",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 863,
+      "seconds": 38.63,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recqGD3fxPCI59vPQ",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.39,
+      "tokens_per_s": 22.6
+    },
+    {
+      "record_id": "recqLRu4BcJvlSANc",
+      "domain": "Chemistry",
+      "pred": "D",
+      "gold": "D",
+      "correct": true,
+      "completion_tokens": 719,
+      "seconds": 33.07,
+      "tokens_per_s": 21.7
+    },
+    {
+      "record_id": "recr3VHM4zYf6dMFY",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.43,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recrHBEJJoDTV05JR",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.47,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recrNbtgTNoabJJi6",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.39,
+      "tokens_per_s": 22.6
+    },
+    {
+      "record_id": "recrs0kUo7Ua1xhKO",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.39,
+      "tokens_per_s": 22.6
+    },
+    {
+      "record_id": "recs3PLPUEMiqg4P8",
+      "domain": "Chemistry",
+      "pred": "B",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.44,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rect4iLrSfUwkNTno",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.44,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rectXfsCM1dj4Kv2c",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.44,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rectlyG9pCAAuWhoB",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 971,
+      "seconds": 43.34,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recuYEkVjdVUwA3c0",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.47,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recuyeuT5rQ6qDt8F",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.96,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recv7GsQg3f0fvB1f",
+      "domain": "Chemistry",
+      "pred": "D",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.51,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recvZlMbpPz0yLDle",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.51,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recvlnu8BuLmXZhSX",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.52,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recw4rROcnHKNZhtK",
+      "domain": "Biology",
+      "pred": "B",
+      "gold": "B",
+      "correct": true,
+      "completion_tokens": 645,
+      "seconds": 29.43,
+      "tokens_per_s": 21.9
+    },
+    {
+      "record_id": "recxTy0x7M6T9ikc0",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.56,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recxsX66ktJ1Lwt4f",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.56,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recyPffUDqC2k7ZZO",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.57,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recyl3usDqb7ruXJx",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.57,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recypVp2NmPlBKVTp",
+      "domain": "Biology",
+      "pred": "B",
+      "gold": "B",
+      "correct": true,
+      "completion_tokens": 431,
+      "seconds": 19.96,
+      "tokens_per_s": 21.6
+    },
+    {
+      "record_id": "reczQ4I0VpENdMtIj",
+      "domain": "Biology",
+      "pred": "C",
+      "gold": "C",
+      "correct": true,
+      "completion_tokens": 656,
+      "seconds": 29.99,
+      "tokens_per_s": 21.9
+    },
+    {
+      "record_id": "reczUoM8JsxU6pYxr",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.57,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "reczjcMtrB1YGS2fO",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.57,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "reczzzihL7btBH7RO",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.58,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rec0VuKUjt1SZ7NYv",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.59,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rec1oj2DveQWl9Rpw",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.59,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rec32C1ZEapBnCC0E",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.59,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rec47oNPXudlTIk4y",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.58,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rec6sE2CRtD4drtHg",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.61,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "rec9W28HgpEUeUN8k",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.83,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recAYkd96NNuNl1Ei",
+      "domain": "Biology",
+      "pred": "D",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 458,
+      "seconds": 21.57,
+      "tokens_per_s": 21.2
+    },
+    {
+      "record_id": "recBhnXrUyTJ6WHIR",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "D",
+      "correct": true,
+      "completion_tokens": 826,
+      "seconds": 37.34,
+      "tokens_per_s": 22.1
+    },
+    {
+      "record_id": "recE2ihVfqEK4R9d0",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.61,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recGee5m84dg5FZkc",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.84,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recINGR1z01Fh1Z3A",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.61,
+      "tokens_per_s": 22.5
+    },
+    {
+      "record_id": "recJpyGtGIsxulevT",
+      "domain": "Physics",
+      "pred": "B",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 988,
+      "seconds": 44.16,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recLB0EkQ54bYVhnd",
+      "domain": "Physics",
+      "pred": "C",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.63,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recMicVBcqy1xM1jq",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.64,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recPIzpnuYpB4yvmp",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.63,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recRZjaElf8ft7xTq",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 671,
+      "seconds": 30.73,
+      "tokens_per_s": 21.8
+    },
+    {
+      "record_id": "recReg13iV2HwJTaA",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.64,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recRhwQwHijW0gCLo",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.64,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recUc29lMDBEvurYo",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.64,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recVE8cUNHpHZIAvL",
+      "domain": "Physics",
+      "pred": "B",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 971,
+      "seconds": 43.5,
+      "tokens_per_s": 22.3
+    },
+    {
+      "record_id": "recWXwn9v4IG9ZrM6",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "D",
+      "correct": true,
+      "completion_tokens": 710,
+      "seconds": 32.46,
+      "tokens_per_s": 21.9
+    },
+    {
+      "record_id": "recXsYa3i2UhGF5fe",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.66,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recYCMJWH7IpcdqwE",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.67,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recatj4YXzbOaq3Ar",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.65,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recb80OwMgNnceA9t",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.65,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "reccVBrYdwsB84fGy",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.66,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recfTlTMjZBuOducT",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.69,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recgC4GJ8wUemlUQD",
+      "domain": "Physics",
+      "pred": "D",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 624,
+      "seconds": 28.94,
+      "tokens_per_s": 21.6
+    },
+    {
+      "record_id": "recixxJmdux0d8LZQ",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "A",
+      "correct": true,
+      "completion_tokens": 1024,
+      "seconds": 45.69,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "reckEnrOPFT9Ru7tW",
+      "domain": "Chemistry",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.7,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recoiTJPGUmzAkief",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "A",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.72,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recwW1A85nfyQpReG",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "B",
+      "correct": false,
+      "completion_tokens": 343,
+      "seconds": 16.24,
+      "tokens_per_s": 21.1
+    },
+    {
+      "record_id": "recwlwlcPvXVNPmvl",
+      "domain": "Physics",
+      "pred": null,
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.68,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recyrk6XBVwugG5u8",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.72,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recywRj5a8EEjj2Ib",
+      "domain": "Physics",
+      "pred": "A",
+      "gold": "C",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.73,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "recz3MfYHPRhsEQkW",
+      "domain": "Chemistry",
+      "pred": null,
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.7,
+      "tokens_per_s": 22.4
+    },
+    {
+      "record_id": "reczkBiPPNrNN49Hp",
+      "domain": "Chemistry",
+      "pred": "C",
+      "gold": "D",
+      "correct": false,
+      "completion_tokens": 1024,
+      "seconds": 45.72,
+      "tokens_per_s": 22.4
+    }
+  ]
+}
