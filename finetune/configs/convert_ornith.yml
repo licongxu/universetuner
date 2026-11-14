@@ -1,0 +1,15 @@
+# Hugging Face Ornith-1.5-9B text weights -> MaxText Orbax.
+# Vision and MTP tensors are not mapped. Training loads <this directory>/0/items.
+# to_maxtext forces the CPU platform. simulated_cpu_devices_count=1 keeps one shard.
+
+base_config: "/home/ext_andyxlcnb_gmail_com/software/maxtext/src/maxtext/configs/base.yml"
+
+model_name: qwen3.5-9b
+run_name: ornith-1.5-9b-maxtext
+scan_layers: true
+param_scan_axis: 0
+use_multimodal: false
+dtype: bfloat16
+weight_dtype: bfloat16
+skip_jax_distributed_system: true
+base_output_directory: /mnt/data/local_llm_model/paper_writier_checkpoints/ornith-1.5-9b-maxtext

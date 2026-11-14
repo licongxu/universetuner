@@ -1,0 +1,68 @@
+# Short QLoRA DPO on the paper train split only.
+# Chosen is the human paragraph. Rejected is ai_slop_paragraph.
+# The held-out split is not a train file and not an eval file.
+# The policy and the reference both start from the step-9000 SFT adapter.
+
+base_config: "/home/ext_andyxlcnb_gmail_com/software/maxtext/src/maxtext/configs/post_train/dpo.yml"
+
+model_name: qwen3.5-9b
+run_name: ornith-paper-dpo-r16-a32-p768-s1024-n100-qlora
+dataset_type: hf
+use_dpo: true
+use_sft: false
+packing: false
+add_bos: false
+add_eos: false
+
+hf_path: json
+hf_train_files: /mnt/data/local_llm_model/paper_writier_checkpoints/ornith-paper-dpo-r16-a32-p768-s1024-n100-qlora/dpo_train.jsonl
+train_split: train
+hf_eval_files: ''
+hf_eval_split: ''
+train_data_columns: ["prompt", "chosen", "rejected"]
+eval_data_columns: ["prompt", "chosen", "rejected"]
+enable_data_shuffling: false
+num_epoch: 1
+eval_interval: -1
+
+per_device_batch_size: 1
+max_target_length: 1024
+steps: 100
+
+dpo:
+  algo: dpo
+  dpo_beta: 0.1
+  dpo_label_smoothing: 0.0
+  max_prompt_length: 768
+
+dtype: bfloat16
+weight_dtype: bfloat16
+grad_dtype: bfloat16
+opt_type: adamw
+learning_rate: 1.0e-5
+lr_schedule_type: cosine
+warmup_steps_fraction: 0.05
+remat_policy: full
+scan_layers: true
+param_scan_axis: 0
+use_multimodal: false
+num_vocab_tiling: 1
+
+lora:
+  enable_lora: true
+  lora_rank: 16
+  lora_alpha: 32.0
+  lora_weight_qtype: nf4
+  lora_tile_size: 64
+  lora_module_path: "decoder/.*(attention/attention/(query|key|value|out)|attention/(in_proj_qkvz|in_proj_ba|out_proj)|mlp/(wi_0|wi_1|wo))"
+  lora_restore_path: /mnt/data/local_llm_model/paper_writier_checkpoints/ornith-paper-sft-r16-a32-s2048-e1-carry-qlora/checkpoints/9000/model_params
+
+base_output_directory: /mnt/data/local_llm_model/paper_writier_checkpoints
+load_parameters_path: /mnt/data/local_llm_model/paper_writier_checkpoints/ornith-1.5-9b-maxtext/0/items
+metrics_file: /mnt/data/local_llm_model/paper_writier_checkpoints/ornith-paper-dpo-r16-a32-p768-s1024-n100-qlora/metrics.jsonl
+tokenizer_path: /mnt/data/local_llm_model/ornith-1.5-9b
+tokenizer_type: huggingface
+enable_checkpointing: true
+save_checkpoint_on_start: false
+checkpoint_period: 100
+async_checkpointing: false

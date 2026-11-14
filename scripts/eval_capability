@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Score GPQA Diamond or MMLU-Pro against the server started with ./serve.
+#
+#   ./scripts/eval_capability gpqa --all --concurrency 1
+#   ./scripts/eval_capability mmlu-pro --all --concurrency 1
+# One JSON object is appended per question, so a stopped run can resume.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [[ -x "${HOME}/envs/tpu_rl/bin/python" ]]; then
+  PY="${HOME}/envs/tpu_rl/bin/python"
+elif command -v python3 >/dev/null 2>&1; then
+  PY="$(command -v python3)"
+else
+  echo "python was not found. Expected ${HOME}/envs/tpu_rl/bin/python" >&2
+  exit 1
+fi
+
+export PYTHONPATH="${ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+exec "$PY" -m benchmark.capability "$@"

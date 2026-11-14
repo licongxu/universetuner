@@ -1,0 +1,62 @@
+# One LoRA epoch over the paper-paragraph train split.
+# benchmark.jsonl is held out. It is not an eval file.
+# eval_interval is -1, so MaxText does not build an eval iterator.
+# steps matches one epoch at batch size 1.
+
+base_config: "/home/ext_andyxlcnb_gmail_com/software/maxtext/src/maxtext/configs/post_train/sft.yml"
+
+model_name: qwen3.5-9b
+run_name: ornith-paper-sft-r16-a32-s2048-e1-qlora
+dataset_type: hf
+use_sft: true
+sft_train_on_completion_only: true
+packing: false
+
+hf_path: json
+hf_train_files: /mnt/data/datasets/ornith-paper/train.jsonl
+train_split: train
+hf_eval_files: ''
+hf_eval_split: ''
+train_data_columns: ["structured_notes", "prev_context", "paragraph", "section", "input_style"]
+eval_data_columns: ["structured_notes", "prev_context", "paragraph", "section", "input_style"]
+formatting_func_path: finetune.papers.format_paper_paragraph
+enable_data_shuffling: false
+num_epoch: 1
+eval_interval: -1
+
+per_device_batch_size: 1
+max_target_length: 2048
+steps: 9000
+
+dtype: bfloat16
+weight_dtype: bfloat16
+grad_dtype: bfloat16
+opt_type: adamw
+learning_rate: 1.0e-4
+lr_schedule_type: cosine
+warmup_steps_fraction: 0.03
+remat_policy: full
+scan_layers: true
+param_scan_axis: 0
+use_multimodal: false
+num_vocab_tiling: 8
+
+lora:
+  enable_lora: true
+  lora_rank: 16
+  lora_alpha: 32.0
+  # nf4 base weights. LoRA adapters stay bf16. Tile 64 divides every
+  # contracting dim in this dense stack (128, 256, 4096, 12288).
+  lora_weight_qtype: nf4
+  lora_tile_size: 64
+  lora_module_path: "decoder/.*(attention/attention/(query|key|value|out)|attention/(in_proj_qkvz|in_proj_ba|out_proj)|mlp/(wi_0|wi_1|wo))"
+
+base_output_directory: /mnt/data/local_llm_model/paper_writier_checkpoints
+load_parameters_path: /mnt/data/local_llm_model/paper_writier_checkpoints/ornith-1.5-9b-maxtext/0/items
+metrics_file: /mnt/data/local_llm_model/paper_writier_checkpoints/ornith-paper-sft-r16-a32-s2048-e1-qlora/metrics.jsonl
+tokenizer_path: /mnt/data/local_llm_model/ornith-1.5-9b
+enable_checkpointing: true
+save_checkpoint_on_start: false
+checkpoint_period: 3000
+max_num_checkpoints_to_keep: 1
+async_checkpointing: false

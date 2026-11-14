@@ -44,6 +44,7 @@ class InferenceClient:
         temperature: float = 1.0,
         top_p: float = 0.95,
         top_k: int = 64,
+        presence_penalty: float = 0.0,
         enable_thinking: bool = True,
         api_key: str = "not-needed",
         concurrency: int = 20,
@@ -55,6 +56,7 @@ class InferenceClient:
         self.temperature = temperature
         self.top_p = top_p
         self.top_k = top_k
+        self.presence_penalty = presence_penalty
         self.enable_thinking = enable_thinking
         self.concurrency = concurrency
         self._http = httpx.Client(
@@ -62,7 +64,7 @@ class InferenceClient:
                 max_connections=concurrency,
                 max_keepalive_connections=concurrency,
             ),
-            timeout=httpx.Timeout(600.0, connect=10.0),
+            timeout=httpx.Timeout(1800.0, connect=10.0),
         )
         self._client = OpenAI(base_url=base_url, api_key=api_key, http_client=self._http)
 
@@ -82,6 +84,7 @@ class InferenceClient:
             ],
             "temperature": self.temperature,
             "top_p": self.top_p,
+            "presence_penalty": self.presence_penalty,
             "extra_body": {
                 "top_k": self.top_k,
                 "chat_template_kwargs": {"enable_thinking": self.enable_thinking},

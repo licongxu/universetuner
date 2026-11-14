@@ -1,0 +1,291 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,microtype}
+\usepackage[hidelinks]{hyperref}
+
+\title{QLoRA supervised fine-tuning of Ornith-1.5-9B\\
+on one scientific paragraph}
+\author{UniverseTuner experiment note}
+\date{14 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We fine-tune Ornith-1.5-9B so that, given fixed scientific notes and the previous paragraph, it writes the next paragraph in the voice of the source papers.
+Full-parameter training does not fit in the 32\,GB HBM of one TPU v6e, and a bf16 LoRA step does not fit either.
+The run that fits stores the frozen base in 4-bit NormalFloat and trains a rank-16 adapter in bf16.
+One epoch of completion-only supervised fine-tuning, 9{,}000 steps, takes the single-paragraph cross-entropy from \(1.82\) at step 1 to \(1.02\) at step 9{,}000.
+A 100-step DPO update then continues from that adapter, with the human paragraph chosen and the synthetic slop paragraph rejected.
+On 1{,}000 paragraphs from 63 papers that were never trained on, a style classifier scores the supervised and DPO generations at a median probability of human wording of \(0.705\), against \(0.712\) for the human paragraphs, \(0.583\) for the untuned base, and \(0.269\) for the slop.
+Number recall, number precision, and claim coverage are reported separately.
+This note does not report GPQA.
+\end{abstract}
+
+\section{Task}
+The training target is one paragraph.
+The prompt contains the structured notes for that paragraph (task, purpose, claims, numbers, limits, equations, and citations) and, when it exists, the previous paragraph.
+The supervised tokens are the human paragraph and nothing else.
+The rejected ``slop'' paragraph and the synthesizer's thinking trace are not in the loss.
+The model is not asked to invent results, outline a paper, or match the source paragraph word for word.
+
+The base model is Ornith-1.5-9B, a Qwen3.5-family model with about \(9.0\times 10^{9}\) parameters.
+The trainer reports \(8.994\) billion parameters after loading the converted checkpoint.
+Weights on disk remain bf16.
+The chip is one TPU v6e with \(31.24\)\,GiB of HBM available to the compiler.
+
+\section{Data}
+The source file has 10{,}000 human paragraphs.
+We split by PDF path, so every paragraph from a paper is entirely in training or entirely in the later benchmark.
+The subset of papers whose total row count is closest to 1{,}000, with ties broken toward the smaller side, is
+\[
+  9{,}000 \text{ training rows from 604 papers}, \qquad
+  1{,}000 \text{ benchmark rows from 63 papers}.
+\]
+The benchmark file is not an evaluation file of this run.
+\texttt{eval\_interval} is \(-1\), so the trainer never builds an evaluation iterator and never reads those 1{,}000 rows.
+Shuffle is off in the trainer because the training file was already shuffled with seed 0.
+
+\section{Objective}
+Let \(x_n\) be the prompt for example \(n\) and \(y_n=(y_{n,1},\ldots,y_{n,T_n})\) the human paragraph.
+Completion-only SFT uses the mask \(m_{n,t}\in\{0,1\}\), equal to 1 only on paragraph tokens.
+With \(C_n=\{t:m_{n,t}=1\}\) and \(|C_n|\) the number of supervised tokens,
+\begin{equation}
+  \mathcal{L}(\theta)
+  =
+  -\frac{1}{Z}
+  \sum_{n=1}^{N}
+  \sum_{t\in C_n}
+  \log p_{\theta}\!\left(y_{n,t}\mid y_{n,<t}, x_n\right),
+  \label{eq:sft}
+\end{equation}
+where \(Z=\sum_n |C_n|\) when the implementation aggregates by token count, and \(Z=|C_n|\) for the per-example loss logged at a step of batch size 1.
+In this run the batch size is 1, so each logged step loss is the mean cross-entropy of one paragraph.
+Perplexity is \(\exp(\mathcal{L})\).
+A loss of \(1\) is a perplexity of \(e\approx 2.72\): the correct next token is, on average, about as likely as one of three candidates.
+A randomly initialized model on this vocabulary would sit near \(\log|\mathcal{V}|\), an order of magnitude higher.
+The logged running perplexity is the trainer's cumulative statistic, not \(\exp\) of the single-step loss.
+Figure~\ref{fig:curve} plots both.
+
+Supervised lengths in the first 1{,}264 steps run from 118 to 488 tokens, with a mean near 206.
+That matches paragraph length rather than the full 2{,}048-token window, which is the check that the prompt tokens are masked out.
+
+\section{LoRA on a 4-bit base}
+A frozen matrix \(W_0\) is adapted by a rank-\(r\) product.
+Qwix, the library that applies the adapter inside MaxText, implements
+\begin{equation}
+  y
+  =
+  x W_0
+  +
+  \frac{\alpha}{r}\, xAB ,
+  \label{eq:lora}
+\end{equation}
+with \(A\) initialized at random, \(B\) initialized at zero, and the scalar \(\alpha/r\) applied to the low-rank branch \cite{hu2022lora,qwix}.
+We set \(r=16\) and \(\alpha=32\), so
+\[
+  \frac{\alpha}{r} = 2 .
+\]
+The adapter is trained in bf16.
+The module regular expression covers three families in the decoder: full-attention query, key, value, and output; the linear-attention projections \texttt{in\_proj\_qkvz}, \texttt{in\_proj\_ba}, and \texttt{out\_proj}; and the MLP projections \texttt{wi\_0}, \texttt{wi\_1}, and \texttt{wo}.
+The run log reports that this pattern matched 25 submodules.
+Dropout on the adapter branch is zero.
+
+The same forward pass does not use the bf16 \(W_0\).
+QLoRA stores the frozen weights in 4-bit NormalFloat and dequantizes them for the multiply \cite{dettmers2023qlora}.
+On each tile of \(B=64\) weights the scale is the maximum absolute value, \(s=\max_i |w_i|\), and each weight is replaced by the codebook entry nearest to \(w_i/s\):
+\begin{equation}
+  \hat{w}_i = s \cdot q\!\left(\frac{w_i}{s}\right),
+  \qquad
+  q(u) = \arg\min_{c\in\mathcal{C}_{\mathrm{NF4}}} |u-c| .
+  \label{eq:nf4}
+\end{equation}
+The codebook \(\mathcal{C}_{\mathrm{NF4}}\) is the 16 quantile points of a standard normal, which is the NF4 construction.
+Gradients update \(A\) and \(B\) only.
+They see \(\hat{W}_0\), not the original bf16 matrix, so the adapter is fitted to the quantized base.
+The bf16 files on disk are unchanged.
+Rank 16 cannot restore the full-rank quantization error.
+The model being trained is \(\hat{W}_0 + (2)AB\), not \(W_0 + (2)AB\).
+
+\section{Why this configuration}
+A bf16 LoRA step at sequence length 2{,}048 asked the compiler for \(35.87\)\,GiB of HLO temporaries.
+The chip has \(31.24\)\,GiB.
+The same recipe at sequence length 1{,}024 still asked for \(34.74\)\,GiB.
+Both attempts exited on the first compiled step, with an empty metrics file.
+NF4 on the frozen base is what made a 2{,}048-token step fit.
+Table~\ref{tab:cfg} is the configuration of the run that is actually training.
+
+\begin{table}[t]
+\centering
+\caption{Supervised configuration.
+The 1{,}000-row benchmark split is not loaded during training.}
+\label{tab:cfg}
+\begin{tabular}{ll}
+\toprule
+Item & Value \\
+\midrule
+Optimizer & AdamW, cosine decay \\
+Learning rate & \(1\times 10^{-4}\), warmup fraction \(0.03\) \\
+Steps & 9{,}000 (one epoch, batch size 1) \\
+Sequence length & 2{,}048 \\
+Precision of the step & bf16 compute, NF4 frozen base \\
+LoRA & \(r=16\), \(\alpha=32\), tile 64, dropout 0 \\
+Rematerialization & full, scanned layers, vocab tiling 8 \\
+Checkpoint & every 3{,}000 steps, one kept \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Warmup is \(0.03\times 9{,}000 = 270\) steps, where the logged learning rate is \(1.0\times 10^{-4}\).
+At step 9{,}000 it is \(1.0\times 10^{-5}\).
+The gradient norm falls from about \(13\) over the first ten steps to about \(2.0\) over the last fifty.
+
+The preference update restores the step-9{,}000 adapter and runs 100 steps of DPO.
+The chosen completion is the human paragraph and the rejected completion is the synthetic slop paragraph, both from the 9{,}000 training rows only.
+The learning rate is \(1\times 10^{-5}\) with AdamW, cosine decay, and a warmup fraction of \(0.05\).
+The DPO coefficient is \(\beta=0.1\), with no label smoothing.
+The maximum prompt length is 768 and the sequence length is 1{,}024.
+The logged DPO loss falls from \(0.700\) at step 1 to \(0.076\) at step 100.
+That loss is not a cross-entropy and is not plotted with Figure~\ref{fig:curve}.
+
+\section{Learning curve}
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/loss_perplexity.pdf}
+  \caption{Supervised cross-entropy and perplexity for all 9{,}000 steps of the kept QLoRA run.
+  The grey trace is one paragraph per step.
+  The orange trace is a 50-step mean.
+  The blue perplexity is the trainer's running aggregate; the orange perplexity is \(\exp\) of the 50-step mean loss.
+  Axes are loss on \([0,2]\) and perplexity on \([2,5.5]\).
+  A loss near zero, which would be verbatim fitting of the training paragraphs, is outside the upper panel on purpose.}
+  \label{fig:curve}
+\end{figure}
+
+The step-1 loss is \(1.824\).
+The step-9{,}000 loss is \(1.019\), and the running perplexity at that step is \(2.35\).
+The first 50 steps average \(1.168\).
+Steps 100--150 average \(0.892\).
+The last 200 steps average \(0.823\), a perplexity of \(2.28\).
+The mean over all 9{,}000 steps is \(0.856\).
+The 50-step mean drops through the first few hundred steps and then declines slowly.
+It does not fall toward zero.
+
+\section{What published LoRA comparisons say about this level}
+A training loss near \(1\), and a perplexity near \(2.6\), is the ordinary operating point of a pretrained model that already assigns high probability to fluent English.
+It is not a failed optimization, and it is not a reason to push the loss toward zero.
+
+Three comparisons fix the interpretation.
+First, a published rank-16 LoRA of Qwen2.5-0.5B on Alpaca moves held-out reply loss only from \(1.53\) for the base model to \(1.39\) after one epoch, and most of that drop is in the first 50 steps \cite{ishwar2025sft}.
+Our training loss is already lower than that held-out number because Ornith-1.5-9B is a stronger model and the target is scientific prose it already produces, but the shape is the same: a short drop, then a slow decline.
+Second, at the ranks people actually train, LoRA learns less of the fine-tuning distribution than full fine-tuning and forgets less of the base model.
+The rank is the knob.
+Raising it learns more and forgets more \cite{biderman2024lora}.
+A rank-16 adapter that stops moving the loss after a few hundred steps is the low-rank regime those measurements describe, not a sign that the learning rate failed to engage.
+The gradient norm near \(2\) at the end of the epoch says the update is still nonzero.
+Third, adding noise to token embeddings during instruction fine-tuning raises the training loss and lowers exact overlap with the training strings, while the held-out loss does not get worse \cite{jain2024neftune}.
+Driving the late-training loss from about \(0.82\) down toward \(0.5\) is the change those papers associate with memorizing the supervised paragraph.
+
+A separate measurement makes the same point from the other direction.
+On reasoning fine-tunes, out-of-distribution accuracy can peak early and then fall while both the training loss and the in-distribution test loss are still decreasing \cite{guo2025heals}.
+The checkpoint with the smallest training loss is not the checkpoint with the best behavior off the training strings.
+Inside one fixed recipe, a lower validation loss can still rank judged quality \cite{baseten2026sft}.
+That comparison has to be a held-out measurement.
+This run still has no held-out cross-entropy: the trainer never reads the 1{,}000 benchmark rows.
+Section~\ref{sec:style} is the measurement that uses them.
+
+\section{Held-out wording}
+\label{sec:style}
+The 1{,}000 benchmark paragraphs come from 63 papers that do not appear in training.
+For each row the prompt is the same one used in supervised training: the notes and the previous paragraph.
+Base, the step-9{,}000 SFT adapter, and the step-100 DPO adapter each write one continuation.
+The human paragraph and the synthetic slop paragraph are scored as references, not as model outputs.
+
+Wording and scientific content are separate scores.
+The wording score is a logistic regression on sentence rhythm and closed-class word rates.
+Content words and the slop clich\'e list are not features.
+The classifier is fit only on the 9{,}000 training rows, where the human paragraph is the positive class and the slop paragraph is the negative class.
+On the 1{,}000 held-out human and slop paragraphs its AUROC is \(0.998\).
+The reported wording number for a system is the median probability of the human class.
+
+Scientific content is counted against the notes, not classified.
+Number recall is the fraction of note numbers that appear in the paragraph.
+Number precision is the fraction of numbers in the paragraph that appear in the notes, so a precision below 1 means the paragraph added a number.
+Claim coverage is the mean fraction of content words from each core claim that appear in the paragraph.
+Table~\ref{tab:style} gives the means.
+Recall and precision are averaged only over rows whose denominator is nonempty (711 and about 750 rows).
+Claim coverage uses all 1{,}000 rows.
+
+\begin{table}[t]
+\centering
+\caption{Held-out writing scores on 1{,}000 paragraphs from 63 unseen papers.
+Wording is the median probability of the human class.
+The other columns are means.
+Human and slop are reference texts.
+Base, SFT, and DPO are generations from the same prompts.}
+\label{tab:style}
+\begin{tabular}{lrrrrr}
+\toprule
+System & Wording & Number recall & Number precision & Extra-number rate & Claim coverage \\
+\midrule
+Human & 0.712 & 0.889 & 0.766 & 0.467 & 0.773 \\
+SFT   & 0.705 & 0.903 & 0.755 & 0.487 & 0.781 \\
+DPO   & 0.705 & 0.887 & 0.755 & 0.496 & 0.768 \\
+Base  & 0.583 & 0.872 & 0.696 & 0.555 & 0.814 \\
+Slop  & 0.269 & 0.975 & 0.801 & 0.372 & 0.964 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+SFT and DPO land on the human wording score.
+The untuned base is lower, and the slop paragraph is lower still.
+DPO does not move the median wording score relative to the SFT adapter it starts from.
+On the content counts, both adapters stay near the human paragraph.
+The slop paragraph covers more of the claim wording and adds fewer numbers, which is what a rewrite written directly from the notes does.
+The base model adds numbers more often than either adapter.
+These scores do not include GPQA, and they are not a blind preference study.
+
+\begin{thebibliography}{9}
+\bibitem{hu2022lora}
+E.~J. Hu, Y.~Shen, P.~Wallis, Z.~Allen-Zhu, Y.~Li, S.~Wang, L.~Wang, and W.~Chen.
+\newblock LoRA: Low-rank adaptation of large language models.
+\newblock \emph{ICLR}, 2022.
+\newblock arXiv:2106.09685.
+
+\bibitem{dettmers2023qlora}
+T.~Dettmers, A.~Pagnoni, A.~Holtzman, and L.~Zettlemoyer.
+\newblock QLoRA: Efficient finetuning of quantized language models.
+\newblock \emph{NeurIPS}, 2023.
+\newblock arXiv:2305.14314.
+
+\bibitem{biderman2024lora}
+D.~Biderman et al.
+\newblock LoRA learns less and forgets less.
+\newblock \emph{TMLR}, 2024.
+\newblock arXiv:2405.09673.
+
+\bibitem{jain2024neftune}
+N.~Jain et al.
+\newblock NEFTune: Noisy embeddings improve instruction finetuning.
+\newblock \emph{ICLR}, 2024.
+\newblock arXiv:2310.05914.
+
+\bibitem{guo2025heals}
+RL fine-tuning heals OOD forgetting in SFT.
+\newblock arXiv:2509.12235, 2025.
+
+\bibitem{baseten2026sft}
+Baseten Research.
+\newblock Post-training science for supervised fine-tuning.
+\newblock arXiv:2609.01244, 2026.
+
+\bibitem{ishwar2025sft}
+Supervised fine-tuning: teaching it to follow instructions.
+\newblock In \emph{How Models Are Trained}, chapter 5.
+\newblock \url{https://ishwarj.com/books/how-models-are-trained/05-supervised-fine-tuning/}.
+
+\bibitem{qwix}
+The \(\alpha/r\) scaling in \eqref{eq:lora} is the implementation in Qwix (\texttt{delta * (alpha / rank)}), which is what this run executes.
+\end{thebibliography}
+
+\end{document}

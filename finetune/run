@@ -7,6 +7,9 @@
 #   ~/software/universetuner/finetune/run sft_openthoughts
 #   ~/software/universetuner/finetune/run sft_openthoughts_study
 #   ~/software/universetuner/finetune/run sft_ot3_10k
+#   ~/software/universetuner/finetune/run convert_ornith
+#   ~/software/universetuner/finetune/run sft_ornith_paper
+#   ~/software/universetuner/finetune/run dpo_ornith_paper
 #
 # MaxText rewrites a relative config path that is not a file in the current
 # directory to src/<that path>. Pass an absolute path, and import the checkout
@@ -20,7 +23,7 @@ PY="${HOME}/envs/tpu_rl/bin/python"
 CONFIGS="${ROOT}/finetune/configs"
 
 usage() {
-  echo "Usage: finetune/run <convert|smoke|sft_openthoughts|sft_openthoughts_study|sft_ot3_10k> [extra MaxText args...]" >&2
+  echo "Usage: finetune/run <convert|convert_ornith|smoke|sft_openthoughts|sft_openthoughts_study|sft_ot3_10k|sft_ornith_paper|dpo_ornith_paper> [extra MaxText args...]" >&2
   exit 2
 }
 
@@ -56,6 +59,25 @@ case "$name" in
   sft_ot3_10k)
     module="maxtext.trainers.post_train.sft.train_sft"
     config="${CONFIGS}/sft_ot3_10k.yml"
+    ;;
+  convert_ornith)
+    module="maxtext.checkpoint_conversion.to_maxtext"
+    config="${CONFIGS}/convert_ornith.yml"
+    # to_maxtext checks model_name on the command line before it reads the yaml.
+    set -- \
+      model_name=qwen3.5-9b \
+      --hf_model_path=/mnt/data/local_llm_model/ornith-1.5-9b \
+      --save_dtype=bfloat16 \
+      --simulated_cpu_devices_count=1 \
+      "$@"
+    ;;
+  sft_ornith_paper)
+    module="maxtext.trainers.post_train.sft.train_sft"
+    config="${CONFIGS}/sft_ornith_paper.yml"
+    ;;
+  dpo_ornith_paper)
+    module="maxtext.trainers.post_train.dpo.train_dpo"
+    config="${CONFIGS}/dpo_ornith_paper.yml"
     ;;
   *)
     usage

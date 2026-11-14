@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from universetuner.setup.paths import StorageError, infer_file_format, resolve_storage
-from universetuner.setup.targets import ParameterScope, ScopeSpec, resolve_scope
+from universetuner.setup.targets import ParameterScope, ScopeSpec, resolve_scope, supported_model_names
 
 Method = Literal["sft", "dpo", "orpo", "grpo", "gspo"]
 FileFormat = Literal["json", "parquet"]
@@ -238,13 +238,14 @@ def _plan(
             "on GCS or /mnt/data, or use SFT for jsonl."
         )
     chosen_scope = scope or ParameterScope()
-    scope_spec = resolve_scope(model.model_name, chosen_scope)
+    root = Path(maxtext_root or os.path.expanduser("~/software/maxtext")).resolve()
+    _require_known_model(model.model_name, root)
+    scope_spec = resolve_scope(model.model_name, chosen_scope, root)
     checked_output = resolve_storage(output_dir, kind="output", allowed_roots=allowed_roots)
     checked_data = resolve_storage(data.path, kind="data", allowed_roots=allowed_roots)
     checked_model = resolve_storage(model.hf_path, kind="model", allowed_roots=allowed_roots)
     checked_checkpoint = resolve_storage(model.checkpoint, kind="model", allowed_roots=allowed_roots)
     name = run_name or f"{model.model_name}-{method}"
-    root = Path(maxtext_root or os.path.expanduser("~/software/maxtext")).resolve()
     config_path = str(Path(checked_output) / f"{method}.yml")
     processor_path = str(Path(checked_output) / "process_data.py")
     processor_text = (
@@ -406,6 +407,14 @@ def _render_config(
     else:
         raise StorageError(f"Unhandled training method: {method}")
     return "\n".join(lines) + "\n"
+
+
+def _require_known_model(model_name: str, maxtext_root: Path) -> None:
+    names = supported_model_names(maxtext_root)
+    if model_name not in names:
+        raise StorageError(
+            f"Unknown MaxText model {model_name!r}. The planner covers all {len(names)} names MaxText can train."
+        )
 
 
 def _base_config(method: Method, model_name: str, maxtext_root: Path) -> Path:
