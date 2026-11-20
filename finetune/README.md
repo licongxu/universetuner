@@ -116,3 +116,15 @@ Convert the base model or export a trained actor before inference:
 The text-only Qwen architecture supports prompt-token log probabilities in
 the TPU vLLM backend. Use `--tp 1` for one chip. Start standalone serving after
 training releases the chips or on a separate accelerator.
+
+### Validation on the development host
+
+On one v6e chip, a short GRPO smoke run completed generation, the training
+step, and the weight sync. The short responses did not reach the verifier's
+Python block. The actor export also served text and prompt log probabilities
+through `finetune/qft serve`. OPSD completed rollout and teacher scoring, then
+the 32 GB chip ran out of HBM during the actor gradient step. Unit tests cover
+the sampled-token and JSD losses and verify that the teacher receives no
+gradient. The 2-, 4-, and 8-device meshes passed config validation with simulated
+JAX devices. Physical multi-chip training and serving remain to be validated
+on the new hardware.
