@@ -1,6 +1,7 @@
 """On-policy self-distillation with the current MaxText/Tunix actor."""
 
-from flax import struct
+from flax import nnx, struct
+from flax.core.spmd import logical_axis_rules
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -15,6 +16,14 @@ class DistillationBatch:
     teacher: jax.Array
     completion: jax.Array
     mask: jax.Array
+
+
+@struct.dataclass
+class PolicyBatch:
+    student: jax.Array
+    completion: jax.Array
+    mask: jax.Array
+    teacher_target: jax.Array
 
 
 def privileged_question(question: str, reference: str) -> str:
@@ -51,30 +60,38 @@ def make_batch(student_rows, teacher_rows, completions, prompt_length, completio
     )
 
 
+def distribution(model, prompt, completion, loss_mask, *, pad_id, objective, temperature):
+    tokens = jnp.concatenate((prompt, completion), axis=1)
+    mask = jnp.concatenate((prompt != pad_id, loss_mask), axis=1)
+    positions = jnp.maximum(jnp.cumsum(mask, axis=1) - 1, 0).astype(jnp.int32)
+    logits, _ = model(
+        tokens, positions=positions, cache=None, attention_mask=None,
+        segment_ids=mask.astype(jnp.int32),
+    )
+    # The last prompt position predicts the first completion token.
+    width = completion.shape[1]
+    logits = logits[:, -width - 1 : -1].astype(jnp.float32) / temperature
+    if objective == "jsd":
+        return jax.nn.log_softmax(logits, axis=-1)
+    selected = jnp.take_along_axis(logits, completion[..., None], axis=-1)[..., 0]
+    return selected - jax.nn.logsumexp(logits, axis=-1)
+
+
+def teacher_targets(model, batch, *, pad_id, objective, temperature):
+    return jax.lax.stop_gradient(distribution(
+        model, batch.teacher, batch.completion, batch.mask,
+        pad_id=pad_id, objective=objective, temperature=temperature,
+    ))
+
+
 def distillation_loss(model, train_example, *, pad_id, objective, temperature):
-    """Match teacher distributions along the student's generated tokens."""
+    """Match detached targets scored under the current actor before its update."""
     batch = train_example
-
-    def distribution(prompt, stop):
-        tokens = jnp.concatenate((prompt, batch.completion), axis=1)
-        mask = jnp.concatenate((prompt != pad_id, batch.mask), axis=1)
-        positions = jnp.maximum(jnp.cumsum(mask, axis=1) - 1, 0).astype(jnp.int32)
-        logits, _ = model(
-            tokens, positions=positions, cache=None, attention_mask=None,
-            segment_ids=mask.astype(jnp.int32),
-        )
-        # The last prompt position predicts the first completion token.
-        width = batch.completion.shape[1]
-        logits = logits[:, -width - 1 : -1].astype(jnp.float32) / temperature
-        if stop:
-            logits = jax.lax.stop_gradient(logits)
-        if objective == "jsd":
-            return jax.nn.log_softmax(logits, axis=-1)
-        selected = jnp.take_along_axis(logits, batch.completion[..., None], axis=-1)[..., 0]
-        return selected - jax.nn.logsumexp(logits, axis=-1)
-
-    teacher = distribution(batch.teacher, True)
-    student = distribution(batch.student, False)
+    teacher = jax.lax.stop_gradient(batch.teacher_target)
+    student = distribution(
+        model, batch.student, batch.completion, batch.mask,
+        pad_id=pad_id, objective=objective, temperature=temperature,
+    )
     if objective == "jsd":
         mixture = jnp.logaddexp(teacher, student) - jnp.log(2.0)
         loss = 0.5 * jnp.sum(
@@ -95,6 +112,15 @@ def learner_factory(base, tokenizer, objective):
             super().__init__(rl_cluster, algo_config, reward_fns)
             self.can_enable_async_rollout = False
             actor = rl_cluster.actor_trainer
+
+            @nnx.jit
+            def score_teacher(model, batch):
+                return teacher_targets(
+                    model, batch, pad_id=rl_cluster.rollout.pad_id(),
+                    objective=objective, temperature=algo_config.temperature,
+                )
+
+            self.score_teacher = score_teacher
 
             def loss_fn(model, train_example):
                 return distillation_loss(
@@ -124,10 +150,20 @@ def learner_factory(base, tokenizer, objective):
                 tokenizer.encode(text, add_special_tokens=False)
                 for text in training_input["teacher_prompt"]
             ]
-            return make_batch(
+            batch = make_batch(
                 output.left_padded_prompt_tokens, teacher_rows, output.tokens,
                 config.max_prompt_length, config.max_tokens_to_generate,
                 self.rl_cluster.rollout.pad_id(),
             )
+            # Keep the frozen teacher pass out of the gradient executable.
+            # Rollout and teacher observe the actor before the next update.
+            self.rl_cluster.release_rollout_for_training()
+            role = rl_cluster.Role.ACTOR
+            mesh = self.rl_cluster.r2m[role]
+            rules = self.rl_cluster.cluster_config.role_to_logical_axis_rule[role]
+            with mesh, logical_axis_rules(rules):
+                target = self.score_teacher(self.rl_cluster.actor_trainer.model, batch)
+                target.block_until_ready()
+            return PolicyBatch(batch.student, batch.completion, batch.mask, target)
 
     return Learner

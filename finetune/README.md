@@ -85,7 +85,8 @@ Each GRPO group comes from one policy version. The launcher unrolls and
 checks coverage of the scanned Qwen layers before syncing actor weights to
 the unscanned vLLM rollout model. OPSD generates from the
 question-only student, scores the same tokens with a reference-conditioned
-teacher, and updates the student while stopping gradients through the teacher.
+teacher, and updates the student with detached teacher scores. Teacher scoring runs before
+the gradient program to reduce HBM use.
 The default sampled-token objective uses less memory. Set `--objective jsd`
 for full-vocabulary Jensen–Shannon divergence, with a shorter context or
 smaller batch if needed. OPSD filters out prompts whose student or teacher
@@ -107,7 +108,7 @@ Convert the base model or export a trained actor before inference:
 
 ```bash
 ./finetune/qft text-model --output "$work/hf-base-text"
-./finetune/qft export --checkpoint /path/to/checkpoints/actor/100/model_params \
+./finetune/qft export --checkpoint /path/to/checkpoints/actor/STEP/model_params \
   --output "$work/hf-grpo"
 ./finetune/qft serve --model "$work/hf-grpo" --tp 4 --max-length 8192
 ```

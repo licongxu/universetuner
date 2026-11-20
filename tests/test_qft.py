@@ -79,7 +79,7 @@ def test_opsd_only_updates_student_context(objective):
     from flax import nnx
     import jax.numpy as jnp
 
-    from universetuner.qft.opsd import distillation_loss, make_batch
+    from universetuner.qft.opsd import PolicyBatch, distillation_loss, make_batch, teacher_targets
 
     class TinyModel(nnx.Module):
         def __init__(self):
@@ -93,8 +93,10 @@ def test_opsd_only_updates_student_context(objective):
     batch = make_batch([[1]], [[2]], [[3]], 2, 2, 0)
 
     def loss(policy):
+        target = teacher_targets(policy, batch, pad_id=0, objective=objective, temperature=1.0)
+        inputs = PolicyBatch(batch.student, batch.completion, batch.mask, target)
         value, _ = distillation_loss(
-            policy, batch, pad_id=0, objective=objective, temperature=1.0,
+            policy, inputs, pad_id=0, objective=objective, temperature=1.0,
         )
         return value
 
