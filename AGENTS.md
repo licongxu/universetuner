@@ -16,7 +16,7 @@ Use the latest stable `vllm-tpu` and matching `tpu-inference` for inference with
 
 ### Base model
 
-Use [Qwen3.5-4B-Base](https://huggingface.co/Qwen/Qwen3.5-4B-Base) for the first QFT experiment. The Hugging Face snapshot is in `/mnt/data/local_llm_model/Qwen3.5-4B-Base`, revision `1001bb4d826a52d1f399e183466143f4da7b741b`. Put Qwen3.5-4B-Base run artifacts in `/mnt/data/local_llm_model/Qwen3.5-4B-Base_checkpoints`.
+Use [Qwen3.5-4B-Base](https://huggingface.co/Qwen/Qwen3.5-4B-Base) for the first QFT experiment. The Hugging Face snapshot is in `/mnt/data/local_llm_model/Qwen3.5-4B-Base`, revision `1001bb4d826a52d1f399e183466143f4da7b741b`. Its GCS copy is at `gs://tpu_2026_local_llm/models/Qwen3.5-4B-Base/`. The converted bf16 MaxText checkpoint is at `gs://tpu_2026_local_llm/models/Qwen3.5-4B-Base-maxtext/0/items/`. Put local run files in `/mnt/data/local_llm_model/Qwen3.5-4B-Base_checkpoints`.
 
 - TPU inference passed with `vllm-tpu` and `tpu-inference` 0.33.0. The original Hugging Face architecture returned text and generated-token log probabilities. Its multimodal runner rejected prompt-token log probabilities. The text-only test copy at `/tmp/universetuner-qwen35-4b-base-text-only` uses `Qwen3_5ForCausalLM` and the original language tensors. It returned prompt-token log probabilities and matched the original model's short greedy completion.
 - For MaxText, use `model_name=qwen3.5-4b-base` and the isolated MaxText copy inside the checkpoint directory. Set `MAXTEXT_ROOT` to `/mnt/data/local_llm_model/Qwen3.5-4B-Base_checkpoints/maxtext` and use its `src` on `PYTHONPATH`. The converted bf16 text checkpoint is under `converted/0/items`. The model profile ties the token embeddings and output head and uses Qwen's unscaled output projection. The local `smoke-sft.yml` is the single-chip LoRA SFT recipe. The smoke test completed one 2,048-token-context bf16 LoRA step on a real VerifiableQFT trace and wrote an adapter under `runs/qft-qwen35-4b-base-tied-head-lora-smoke/checkpoints/1`.
@@ -25,7 +25,7 @@ Use [Qwen3.5-4B-Base](https://huggingface.co/Qwen/Qwen3.5-4B-Base) for the first
 
 Use the local [VerifiableQFT](https://huggingface.co/datasets/nswoodward/VerifiableQFT) snapshot at `/mnt/data/datasets/verify_qft`, revision `33dae1a80c117c93eab4f03dce5153edf4a5b3eb`. Keep raw inputs in that snapshot and put derived datasets and checkpoints in separate QFT run directories outside the Git checkout.
 
-The GCS copy is pending write access. The VM service account lacks bucket creation in `tpu-2026` and can only read and list objects in the existing backup bucket.
+The VerifiableQFT snapshot is also at `gs://tpu_2026_local_llm/finetune_detail/datasets/VerifiableQFT/33dae1a80c117c93eab4f03dce5153edf4a5b3eb/`. The TPU VM service account `35288729665-compute@developer.gserviceaccount.com` can read the model and dataset snapshots and write run artifacts in this bucket.
 
 | Input | Use |
 | --- | --- |
@@ -57,3 +57,9 @@ The branch starts from `helloworld` at `fb934fc`. The paper-style Ornith QLoRA S
 ### Multi-chip QFT jobs
 
 Use `finetune/qft` and the setup and launch commands in [finetune/README.md](finetune/README.md#verifiableqft-on-tpu). The QFT launcher supplies a text-only MaxText rollout model, official split membership, and separate GRPO and OPSD train paths. GRPO uses isolated execution for the QFT verifier. OPSD samples only from the student question, conditions the stop-gradient teacher on the reference solution, and scores the same sampled continuation under both contexts. The QFT launcher configures one JAX controller and supports selecting tensor parallelism independently of chip count.
+
+### Experiment records and unattended startup
+
+Use a distinct run name for each experiment or attempt. SFT, GRPO, and OPSD write native Orbax checkpoints directly to `gs://tpu_2026_local_llm/finetune_detail/qft/<run-name>/checkpoints/` and publish the recipe, resolved config, run status, logs, metrics and TensorBoard files in the run prefix. Use `--save-every` to change checkpoint cadence and `--local-only` for isolated development runs. GRPO and OPSD additionally record the eligible training data and the generated-token NLL and perplexity from pre-sampling logits. Use held-out traces to measure validation perplexity. Treat SFT cross-entropy, RL objective loss, verifier reward, and rollout perplexity as separate quantities.
+
+Use `finetune/start-qft` on a fresh single-controller TPU VM, including when it is provisioned through Flex Start. It installs the pinned runtime into `tpu_rl`, verifies GCS access, stages the model and data, prepares the pinned MaxText profile, and starts training. The VM service account needs access to the input prefixes and can create, read, list and replace experiment objects. For multi-host jobs, arrange the Pathways controller and workers before invoking the launcher.

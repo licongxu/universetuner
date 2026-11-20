@@ -64,6 +64,32 @@ def test_qft_multi_chip_config(method, tmp_path):
     assert bool(config["reward_functions"]) == (method == "grpo")
 
 
+def test_cloud_checkpoint_default_and_local_override(tmp_path, monkeypatch):
+    from universetuner.qft.archive import DEFAULT_ARCHIVE
+
+    monkeypatch.delenv("QFT_ARCHIVE", raising=False)
+    cli = parser()
+    common = ["grpo", "--name", "test", "--output", str(tmp_path)]
+    assert make_config(cli.parse_args(common), 2, tmp_path)["base_output_directory"] == DEFAULT_ARCHIVE
+    assert make_config(cli.parse_args([*common, "--local-only"]), 2, tmp_path)["base_output_directory"] == str(tmp_path)
+
+
+def test_rollout_perplexity_uses_token_logprobs(tmp_path):
+    from types import SimpleNamespace
+
+    from universetuner.qft.archive import PolicyMetrics, RunArchive
+
+    metrics = PolicyMetrics(RunArchive(tmp_path, None, {}))
+    metrics.log_rollout(SimpleNamespace(tokens=[[1, 2], [3]], logprobs=[[-1.0, -2.0], [-3.0]]), "train", 0)
+    metrics.log("actor", "perplexity", 1.0, "train", 1)
+    rows = [json.loads(line) for line in (tmp_path / "metrics.jsonl").read_text().splitlines()]
+    assert [(row["source"], row["metric"]) for row in rows] == [
+        ("rollout", "completion_tokens"), ("rollout", "completion_nll"),
+        ("rollout", "perplexity"), ("actor", "exp_objective"),
+    ]
+    assert [row["value"] for row in rows] == pytest.approx([3, 2, np.exp(2), 1])
+
+
 def test_opsd_preserves_sampled_eos_even_when_it_is_padding():
     from universetuner.qft.opsd import make_batch
 

@@ -8,8 +8,14 @@ version = "0.1.0"
 description = "Set up MaxText SFT and GRPO runs for a local model and a dataset."
 requires-python = ">=3.11"
 
+[project.scripts]
+universetuner-qft = "universetuner.qft.__main__:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"universetuner.qft" = ["*.patch"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

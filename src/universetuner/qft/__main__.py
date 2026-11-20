@@ -8,18 +8,24 @@ import re
 import subprocess
 import sys
 
+from universetuner.qft.archive import BASE_OBJECTS, BASE_REVISION, DATASET_OBJECTS, DATASET_REVISION, DEFAULT_ARCHIVE
 from universetuner.qft.data import prepare_data
 from universetuner.qft.model import MODEL_NAME, TEXT_ARCHITECTURE, make_text_model, prepare_maxtext
 
-BASE = Path("/mnt/data/local_llm_model/Qwen3.5-4B-Base")
+DATA_ROOT = Path(os.environ.get("QFT_DATA_ROOT", "/mnt/data")).expanduser().resolve()
+BASE = DATA_ROOT / "local_llm_model/Qwen3.5-4B-Base"
 WORK = BASE.with_name(f"{BASE.name}_checkpoints")
-DATASET = Path("/mnt/data/datasets/verify_qft")
+DATASET = DATA_ROOT / "datasets/verify_qft"
 PREPARED = DATASET.with_name("verify_qft_prepared")
 REPO = Path(__file__).resolve().parents[3]
 
 
 def absolute(value: str) -> Path:
     return Path(value).expanduser().resolve()
+
+
+def checkpoint_path(value: str) -> str:
+    return value if value.startswith("gs://") else str(absolute(value))
 
 
 def positive(value: str) -> int:
@@ -45,6 +51,9 @@ def convert(args) -> None:
     if not maxtext.exists():
         prepare_maxtext(args.maxtext_source, args.model, maxtext)
     maxtext_environment(maxtext)
+    if args.profile_only:
+        print(maxtext)
+        return
     if checkpoint.exists():
         if (checkpoint / "0/items/_METADATA").is_file():
             print(checkpoint / "0/items")
@@ -62,8 +71,10 @@ def convert(args) -> None:
 
 
 def export_model(args) -> None:
+    from etils import epath
+
     maxtext_environment(args.maxtext)
-    if args.output.exists() or not args.checkpoint.is_dir():
+    if args.output.exists() or not epath.Path(args.checkpoint).is_dir():
         raise ValueError("Export requires an existing parameter checkpoint and a new output directory")
     temporary = args.output.with_name(f"{args.output.name}.exporting")
     if temporary.exists():
@@ -90,10 +101,18 @@ def serve(args) -> None:
     config = json.loads((args.model / "config.json").read_text())
     if config["architectures"] != [TEXT_ARCHITECTURE]:
         raise ValueError("Run text-model or export first to enable prompt log probabilities")
+    vllm = Path(sys.executable).with_name("vllm")
+    if not vllm.is_file():
+        raise ValueError("Install vllm-tpu in the active QFT environment first")
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
     command = [
-        str(REPO / "serve"), "--model", str(args.model), "--tp", str(args.tp),
+        str(vllm), "serve", str(args.model), "--tensor-parallel-size", str(args.tp),
         "--host", args.host, "--port", str(args.port), "--max-model-len", str(args.max_length),
-        "--", "--no-enable-prefix-caching",
+        "--served-model-name", os.environ.get("UNIVERSETUNER_SERVED_NAME") or args.model.name,
+        "--dtype", os.environ.get("UNIVERSETUNER_DTYPE", "bfloat16"),
+        "--gpu-memory-utilization", os.environ.get("UNIVERSETUNER_MEMORY", "0.90"),
+        "--no-enable-prefix-caching",
     ]
     command.extend(args.extra)
     os.execv(command[0], command)
@@ -103,6 +122,11 @@ def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="method", required=True)
 
+    stage = commands.add_parser("stage", help="verify GCS permissions and stage the pinned model and data")
+    stage.add_argument("--archive", default=DEFAULT_ARCHIVE)
+    stage.add_argument("--model-uri", default=BASE_OBJECTS)
+    stage.add_argument("--dataset-uri", default=DATASET_OBJECTS)
+
     prepare = commands.add_parser("prepare-data", help="prepare the pinned QFT train and held-out data")
     prepare.add_argument("--dataset", type=absolute, default=DATASET)
     prepare.add_argument("--output", type=absolute, default=PREPARED)
@@ -111,6 +135,7 @@ def parser() -> argparse.ArgumentParser:
     model.add_argument("--model", type=absolute, default=BASE)
     model.add_argument("--work", type=absolute, default=WORK)
     model.add_argument("--maxtext-source", type=absolute, default=Path.home() / "software/maxtext")
+    model.add_argument("--profile-only", action="store_true", help="register the model without converting weights")
 
     text = commands.add_parser("text-model", help="prepare a text-only vLLM copy of the base")
     text.add_argument("--model", type=absolute, default=BASE)
@@ -119,8 +144,18 @@ def parser() -> argparse.ArgumentParser:
     export = commands.add_parser("export", help="export an RL actor parameter checkpoint to vLLM")
     export.add_argument("--model", type=absolute, default=BASE)
     export.add_argument("--maxtext", type=absolute, default=WORK / "maxtext")
-    export.add_argument("--checkpoint", type=absolute, required=True)
+    export.add_argument("--checkpoint", type=checkpoint_path, required=True)
     export.add_argument("--output", type=absolute, required=True)
+
+    sft = commands.add_parser("sft", help="run a MaxText SFT YAML recipe and archive the experiment on GCS")
+    sft.add_argument("--config", type=absolute, required=True)
+    sft.add_argument("--name", required=True)
+    sft.add_argument("--maxtext", type=absolute, default=WORK / "maxtext")
+    sft.add_argument("--tunix-runtime", type=absolute, default=WORK / "tunix-runtime")
+    sft.add_argument("--output", type=absolute, default=WORK / "runs")
+    sft.add_argument("--archive", default=os.environ.get("QFT_ARCHIVE", DEFAULT_ARCHIVE))
+    sft.add_argument("--local-only", action="store_true")
+    sft.add_argument("--save-every", type=positive, default=25)
 
     inference = commands.add_parser("serve", help="serve a text model with TPU tensor parallelism")
     inference.add_argument("--model", type=absolute, required=True)
@@ -135,9 +170,13 @@ def parser() -> argparse.ArgumentParser:
         train.add_argument("--model", type=absolute, default=BASE)
         train.add_argument("--maxtext", type=absolute, default=WORK / "maxtext")
         train.add_argument("--tunix-runtime", type=absolute, default=WORK / "tunix-runtime")
-        train.add_argument("--checkpoint", type=absolute, default=WORK / "converted/0/items")
+        train.add_argument("--checkpoint", type=checkpoint_path,
+                           default=os.environ.get("QFT_BASE_CHECKPOINT", str(WORK / "converted/0/items")))
         train.add_argument("--data", type=absolute, default=PREPARED)
         train.add_argument("--output", type=absolute, default=WORK / "runs")
+        train.add_argument("--archive", default=os.environ.get("QFT_ARCHIVE", DEFAULT_ARCHIVE),
+                           help="GCS parent prefix for experiment runs")
+        train.add_argument("--local-only", action="store_true", help="write run artifacts locally")
         train.add_argument("--verifier", type=absolute, default=DATASET / "reward.py")
         train.add_argument("--name", required=True)
         train.add_argument("--chips", type=positive)
@@ -167,7 +206,24 @@ def main() -> None:
     cli = parser()
     args = cli.parse_args()
     try:
-        if args.method == "prepare-data":
+        if args.method == "stage":
+            from google.cloud import storage
+            from universetuner.qft.bootstrap import download_snapshot, probe
+
+            client = storage.Client()
+            probe(client, args.archive)
+            print(f"GCS create, read and delete passed at {args.archive}", flush=True)
+            download_snapshot(client, args.model_uri, BASE, 13)
+            download_snapshot(client, args.dataset_uri, DATASET, 2867)
+            inputs = {
+                "model": {"uri": args.model_uri, "revision": BASE_REVISION if args.model_uri == BASE_OBJECTS else None},
+                "dataset": {
+                    "uri": args.dataset_uri,
+                    "revision": DATASET_REVISION if args.dataset_uri == DATASET_OBJECTS else None,
+                },
+            }
+            (DATA_ROOT / "qft-inputs.json").write_text(json.dumps(inputs, indent=2) + "\n")
+        elif args.method == "prepare-data":
             print(prepare_data(args.dataset, args.output))
         elif args.method == "prepare-model":
             convert(args)
@@ -182,9 +238,7 @@ def main() -> None:
         else:
             if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", args.name):
                 raise ValueError("Use a run name made of letters, digits, periods, underscores or hyphens")
-            if args.temperature <= 0 or args.learning_rate <= 0:
-                raise ValueError("Temperature and learning rate must be positive")
-            if not args.dry_run:
+            if not getattr(args, "dry_run", False):
                 maxtext_environment(args.maxtext)
                 if args.tunix_runtime.is_dir():
                     os.environ["PYTHONPATH"] = f"{args.tunix_runtime}{os.pathsep}{os.environ['PYTHONPATH']}"
@@ -197,6 +251,13 @@ def main() -> None:
                     "TOKENIZERS_PARALLELISM": "false",
                 }.items():
                     os.environ.setdefault(env, value)
+            if args.method == "sft":
+                from universetuner.qft.sft import run_sft
+
+                run_sft(args)
+                return
+            if args.temperature <= 0 or args.learning_rate <= 0:
+                raise ValueError("Temperature and learning rate must be positive")
             from universetuner.qft.train import run_training
 
             run_training(args)

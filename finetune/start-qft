@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Run from a checked-out repository on the TPU controller.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+method="${1:-}"
+case "$method" in
+  grpo|opsd|sft) ;;
+  *)
+    echo "Usage: finetune/start-qft {grpo|opsd|sft} --name RUN [training arguments...]" >&2
+    exit 2
+    ;;
+esac
+
+export QFT_DATA_ROOT="${QFT_DATA_ROOT:-/mnt/data}"
+export QFT_VENV="${QFT_VENV:-$HOME/envs/tpu_rl}"
+export QFT_ARCHIVE="${QFT_ARCHIVE:-gs://tpu_2026_local_llm/finetune_detail/qft}"
+export QFT_BASE_CHECKPOINT="${QFT_BASE_CHECKPOINT:-gs://tpu_2026_local_llm/models/Qwen3.5-4B-Base-maxtext/0/items}"
+export GIT_TERMINAL_PROMPT=0
+
+mkdir -p "$QFT_DATA_ROOT"
+exec 9>"$QFT_DATA_ROOT/.qft-bootstrap.lock"
+flock 9
+if [[ "$method" == grpo ]]; then
+  command -v "${QFT_BWRAP:-bwrap}" >/dev/null && command -v unshare >/dev/null ||
+    { echo "Install bubblewrap and util-linux for GRPO." >&2; exit 2; }
+fi
+"$root/finetune/install-qft"
+source "$QFT_VENV/bin/activate"
+
+if [[ " $* " == *" --pathways "* ]]; then
+  python -c 'import pathwaysutils; pathwaysutils.initialize(); import jax; print(jax.devices())'
+else
+  JAX_PLATFORMS=tpu python -c 'import jax; print(jax.devices())'
+fi
+
+stage_args=(--archive "$QFT_ARCHIVE")
+[[ -z "${QFT_MODEL_URI:-}" ]] || stage_args+=(--model-uri "$QFT_MODEL_URI")
+[[ -z "${QFT_DATASET_URI:-}" ]] || stage_args+=(--dataset-uri "$QFT_DATASET_URI")
+"$root/finetune/qft" stage "${stage_args[@]}"
+
+revision=491994165745c25eafa2caa3982e409690f946c3
+source_dir="$QFT_DATA_ROOT/qft-runtime/maxtext-$revision"
+if [[ ! -d "$source_dir/src/maxtext" ]]; then
+  mkdir -p "$(dirname "$source_dir")"
+  temporary="$(mktemp -d "$source_dir.XXXXXX")"
+  trap 'rm -rf -- "$temporary"' EXIT
+  git -C "$temporary" init --quiet
+  git -C "$temporary" fetch --quiet --depth=1 https://github.com/AI-Hypercomputer/maxtext.git "$revision"
+  git -C "$temporary" checkout --quiet --detach FETCH_HEAD
+  mv "$temporary" "$source_dir"
+  trap - EXIT
+fi
+"$root/finetune/qft" prepare-data
+"$root/finetune/qft" prepare-model --profile-only --maxtext-source "$source_dir"
+python -c 'from etils import epath; import os; p=epath.Path(os.environ["QFT_BASE_CHECKPOINT"]); assert (p/"_METADATA").is_file(), f"Missing MaxText checkpoint metadata: {p}"'
+flock -u 9
+exec "$root/finetune/qft" "$@"

@@ -1,17 +1,24 @@
 """Build and launch synchronous GRPO and OPSD jobs with MaxText/Tunix."""
 
+from dataclasses import replace
+import json
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 
 from universetuner.qft import data
+from universetuner.qft.archive import PolicyMetrics, RunArchive, bucket_path
 from universetuner.qft.model import MODEL_NAME
 
 MODULE = Path(__file__).resolve().parent
 
 
 def make_config(args, chips: int, train_file: Path) -> dict:
+    cloud = None if args.local_only else args.archive.rstrip("/")
+    if cloud:
+        bucket_path(cloud)
     tp = args.tp if args.tp is not None else min(chips, 4)
     if tp not in (1, 2, 4) or chips % tp:
         raise ValueError(f"Tensor parallelism must be 1, 2 or 4 and divide the chip count ({chips})")
@@ -47,7 +54,7 @@ def make_config(args, chips: int, train_file: Path) -> dict:
         "model_name": MODEL_NAME,
         "tokenizer_path": str(args.model),
         "load_parameters_path": str(args.checkpoint),
-        "base_output_directory": str(args.output),
+        "base_output_directory": cloud or str(args.output),
         "tensorboard_dir": str(args.output / args.name / "tensorboard"),
         "log_config": False,
         "use_pathways": args.pathways,
@@ -87,6 +94,7 @@ def make_config(args, chips: int, train_file: Path) -> dict:
         "num_vocab_tiling": 1,
         "enable_checkpointing": not args.no_checkpoints,
         "checkpoint_period": args.save_every,
+        "max_num_checkpoints_to_keep": args.steps + 1,
         "checkpoint_storage_use_ocdbt": True,
         "checkpoint_storage_use_zarr3": True,
         "load_checkpoint_only_once": False,
@@ -152,6 +160,8 @@ def run_training(args) -> None:
     from maxtext.utils import model_creation_utils, maxtext_utils
     from transformers import AutoTokenizer
     from tunix.rl.rollout.base_rollout import RolloutConfig
+    from tunix.sft.checkpoint_manager import CheckpointManager
+    from tunix.sft.metrics_logger import MetricsLogger
 
     if not hasattr(RolloutConfig, "rollout_vllm_logprobs_mode"):
         raise ValueError("The MaxText rollout adapter needs the Tunix runtime in finetune/README.md")
@@ -171,8 +181,6 @@ def run_training(args) -> None:
     train_file = target / "eligible-train.parquet"
     config = make_config(args, chips, train_file)
     cfg_path = target / "train.yml"
-    if cfg_path.exists() and yaml.safe_load(cfg_path.read_text()) != config:
-        raise ValueError(f"Run {args.name} already has a different configuration; use a new --name")
     if args.method == "grpo":
         from universetuner.qft.reward import preflight
 
@@ -183,6 +191,7 @@ def run_training(args) -> None:
 
         train_rl.GrpoLearner = learner_factory(train_rl.GrpoLearner, tokenizer, args.objective)
 
+    target.mkdir(parents=True)
     kept, total = eligible_rows(args, tokenizer, train_file)
     print(f"Using {kept}/{total} training problems within the prompt budget", flush=True)
     cfg_path.write_text(yaml.safe_dump(config, sort_keys=False))
@@ -207,4 +216,56 @@ def run_training(args) -> None:
 
     install_qwen_sync()
     logging.set_verbosity(logging.INFO)
-    train_rl.main(["qft", str(cfg_path)])
+    cloud = None if args.local_only else f"{config['base_output_directory']}/{args.name}"
+    inputs = args.data.parent.parent / "qft-inputs.json"
+    archive = RunArchive(target, cloud, {
+        "arguments": vars(args), "chips": [device.device_kind for device in jax.devices()],
+        "eligible_training_rows": kept, "total_training_rows": total,
+        "staged_inputs": json.loads(inputs.read_text()) if inputs.is_file() else None,
+    })
+    metrics = PolicyMetrics(archive)
+    cluster_base = train_rl.rl_cluster_lib.RLCluster
+    original_log = MetricsLogger.log
+    original_save = CheckpointManager.save
+
+    class RecordedCluster(cluster_base):
+        def __init__(self, *cluster_args, cluster_config, **kwargs):
+            cluster_config = replace(
+                cluster_config, rollout_config=replace(
+                    cluster_config.rollout_config,
+                    return_logprobs=True, rollout_vllm_logprobs_mode="raw_logprobs",
+                ),
+            )
+            super().__init__(*cluster_args, cluster_config=cluster_config, **kwargs)
+
+        def generate(self, *generate_args, mode=train_rl.rl_cluster_lib.Mode.TRAIN, **kwargs):
+            output = super().generate(*generate_args, mode=mode, **kwargs)
+            metrics.log_rollout(output, mode, self.global_steps)
+            return replace(output, logprobs=None)
+
+    def log_scalar(logger, prefix, name, value, mode, step):
+        metrics.log(prefix, name, value, mode, step)
+        return original_log(logger, prefix, name, value, mode, step)
+
+    def save_checkpoint(manager, step, *save_args, **kwargs):
+        if int(step) % args.save_every == 0 or int(step) == args.steps:
+            archive.publish()
+        return original_save(manager, step, *save_args, **kwargs)
+
+    create_components = train_rl.create_rl_components
+
+    def record_config(trainer_config, *component_args, **kwargs):
+        trainer_config.tensorboard_dir = str(target / "tensorboard")
+        archive.upload(archive.write_json("resolved-config.json", trainer_config.model_dump(
+            mode="json", exclude={"hf_access_token"},
+        )))
+        return create_components(trainer_config, *component_args, **kwargs)
+
+    with (
+        archive.record(),
+        patch.object(train_rl.rl_cluster_lib, "RLCluster", RecordedCluster),
+        patch.object(MetricsLogger, "log", log_scalar),
+        patch.object(CheckpointManager, "save", save_checkpoint),
+        patch.object(train_rl, "create_rl_components", record_config),
+    ):
+        train_rl.main(["qft", str(cfg_path)])

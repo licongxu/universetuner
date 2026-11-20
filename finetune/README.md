@@ -45,6 +45,64 @@ Use one JAX controller. For a multi-host Pathways deployment, start the controll
 and workers first so the full slice is visible to JAX. Pass `--pathways` to the
 training command in that environment.
 
+### Fresh TPU VM and Flex Start
+
+On an x86-64 Linux TPU VM with the branch checked out, install the system tools
+`git`, `curl`, `build-essential`, `libnuma1`, `libibverbs1` and `util-linux`.
+GRPO also needs `bubblewrap` and working unprivileged user namespaces.
+Attach a service account that can list and read the model and dataset objects
+and create, read, list and replace run objects. Provide outbound access to GitHub,
+PyPI, the PyTorch CPU wheel index, and GCS. Give the VM a writable data directory
+and budget at least 30 GB of free disk for the Python runtime, model, dataset,
+and caches. The Flex Start startup script can run the command below once the
+checkout is available to the VM's runtime user.
+
+```bash
+QFT_DATA_ROOT=/mnt/data ./finetune/start-qft grpo \
+  --name qft-grpo-v6e4-001 --chips 4 --tp 4 --steps 100 --save-every 10
+```
+
+The startup command creates `~/envs/tpu_rl` when it is absent. Set `QFT_VENV`
+to a fresh path if this user already has a separate `tpu_rl` environment.
+`./finetune/install-qft` installs the same lock independently. It includes the
+compiled Tunix extension, JAX/MaxText dependencies, and the matching
+`vllm-tpu`/`tpu-inference` 0.33.0 pair. The lock targets Python 3.12 and uses
+PyTorch CPU wheels for model conversion. Activate the installed virtual
+environment before running the `universetuner-qft` console command.
+
+For an account with a separate bucket, mirror the inputs and set
+`QFT_MODEL_URI` to the Hugging Face snapshot prefix, `QFT_DATASET_URI` to the
+VerifiableQFT snapshot prefix, `QFT_BASE_CHECKPOINT` to the converted
+`0/items` directory, and `QFT_ARCHIVE` to a writable runs prefix.
+The startup command verifies GCS access before staging the snapshots. It
+checks object count and CRC32C and restores the converted model from GCS.
+Pass the startup script through the Flex Start queued resource metadata and
+provide repo read access to the startup identity. The launcher supports
+single-host slices directly.
+[Cloud TPU queued resource startup scripts](https://docs.cloud.google.com/tpu/docs/queued-resources#request_a_queued_resource_with_a_startup_script)
+
+For example, save this startup script with a checkout URL that the VM can read.
+Use the Git revision and a run name for the experiment you are queueing. On an
+Ubuntu image, the script can install the system dependencies before startup.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive GIT_TERMINAL_PROMPT=0
+apt-get update
+apt-get install -y git curl build-essential libnuma1 libibverbs1 util-linux bubblewrap
+git clone --branch finetune_qft "$REPO_URL" /opt/universetuner
+git -C /opt/universetuner checkout --detach "$REPO_REVISION"
+exec /opt/universetuner/finetune/start-qft grpo \
+  --name qft-flex-v6e4-001 --chips 4 --tp 4 --steps 100 --save-every 10
+```
+
+Define `REPO_URL` and `REPO_REVISION` in the submitted script. During startup,
+use the TPU VM's startup logs for errors that occur before a run prefix exists.
+After the prefix is claimed, inspect `status.json` and `train.log` on GCS.
+
+### Existing TPU environment
+
 Prepare the train and validation Parquet files and the converted bf16 model:
 
 ```bash
@@ -104,11 +162,44 @@ training input alongside the checkpoints. For a one-chip smoke test, use one
 step and short generation limits. A short GRPO rollout can exhaust its token
 budget before emitting the code block.
 
+### GCS checkpoints and experiment records
+
+SFT, GRPO and OPSD write native Orbax checkpoints directly to
+`gs://tpu_2026_local_llm/finetune_detail/qft/<run-name>/checkpoints/`.
+RL places actor checkpoints under `actor/<step>/`. Use `--save-every` to
+set the interval, `--archive gs://BUCKET/PREFIX` to change the parent,
+or `--local-only` for a local test. A claimed name identifies one attempt.
+
+The run prefix contains the launch recipe, resolved configuration, run
+metadata, status, training log, metrics in CSV and JSONL, and TensorBoard
+files when enabled. RL also archives the eligible training Parquet file.
+SFT archives explicitly configured local train and eval files under `inputs/`.
+The launcher publishes the records during training and at exit. In the RL
+metrics, rollout records use the policy step before the update, and actor
+loss uses the completed optimizer step. The rollout perplexity is
+`exp(mean token NLL)` from the raw vLLM scores on generated tokens.
+SFT records the MaxText cross-entropy and its perplexity. A held-out SFT
+perplexity requires an evaluation split in the recipe. GRPO and OPSD loss
+are policy objectives. Tunix's exponential of that objective is recorded
+as `exp_objective`.
+
+For an SFT recipe using the same model and local training data:
+
+```bash
+./finetune/qft sft --config /absolute/path/to/qft-sft.yml \
+  --name qft-sft-001 --save-every 10
+```
+
+On a fresh VM, set the SFT recipe's `base_config` and `tokenizer_path` to
+the staged MaxText profile and HF directory, and `load_parameters_path`
+to `gs://tpu_2026_local_llm/models/Qwen3.5-4B-Base-maxtext/0/items`.
+
 Convert the base model or export a trained actor before inference:
 
 ```bash
 ./finetune/qft text-model --output "$work/hf-base-text"
-./finetune/qft export --checkpoint /path/to/checkpoints/actor/STEP/model_params \
+./finetune/qft export --checkpoint \
+  gs://tpu_2026_local_llm/finetune_detail/qft/RUN/checkpoints/actor/STEP/model_params \
   --output "$work/hf-grpo"
 ./finetune/qft serve --model "$work/hf-grpo" --tp 4 --max-length 8192
 ```

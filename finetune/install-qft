@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Install the locked training and TPU inference runtime in a user-owned venv.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+env_path="${QFT_VENV:-$HOME/envs/tpu_rl}"
+uv_version=0.11.32
+
+if [[ "$(uname -sm)" != "Linux x86_64" ]]; then
+  echo "The QFT TPU lock targets Linux x86_64 with Python 3.12." >&2
+  exit 2
+fi
+for tool in curl git; do
+  command -v "$tool" >/dev/null || { echo "Install $tool first." >&2; exit 2; }
+done
+uv_bin="${QFT_UV:-$HOME/.local/bin/uv}"
+if [[ ! -x "$uv_bin" ]] || [[ "$("$uv_bin" --version)" != "uv $uv_version"* ]]; then
+  install_dir="$(dirname "$uv_bin")"
+  curl --fail --silent --show-error --location --retry 3 "https://astral.sh/uv/$uv_version/install.sh" |
+    env UV_UNMANAGED_INSTALL="$install_dir" sh
+fi
+if [[ ! -e "$env_path/pyvenv.cfg" ]]; then
+  "$uv_bin" venv --python 3.12 "$env_path"
+  touch "$env_path/.universetuner-qft"
+elif [[ ! -e "$env_path/.universetuner-qft" ]]; then
+  echo "$env_path is an existing environment. Set QFT_VENV to a fresh path to keep it intact." >&2
+  exit 2
+fi
+source "$env_path/bin/activate"
+python -c 'import sys; assert sys.version_info[:2] == (3, 12), "QFT requires Python 3.12"'
+"$uv_bin" pip sync --python "$env_path/bin/python" --torch-backend cpu "$root/finetune/qft-tpu-requirements.lock"
+"$uv_bin" pip install --python "$env_path/bin/python" --no-deps -e "$root"
+python -c 'from tunix.rl import _packing_ext; from tunix.rl.rollout.base_rollout import RolloutConfig; assert hasattr(RolloutConfig, "rollout_vllm_logprobs_mode")'

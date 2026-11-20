@@ -12,7 +12,7 @@ import yaml
 MODEL_NAME = "qwen3.5-4b-base"
 HF_ID = "Qwen/Qwen3.5-4B-Base"
 TEXT_ARCHITECTURE = "Qwen3_5ForCausalLM"
-DENSE_PATCH = Path(__file__).resolve().parents[3] / "finetune/patches/maxtext-dense-qwen35.patch"
+DENSE_PATCH = Path(__file__).with_name("maxtext-dense-qwen35.patch")
 TOKENIZER_FILES = ("tokenizer.json", "tokenizer_config.json", "vocab.json", "merges.txt")
 _REGISTRIES = (
     "configs/types.py",
