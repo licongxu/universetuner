@@ -16,9 +16,10 @@ CODE_BLOCK = re.compile(r"```(?:python|py)\s*\n(.*?)```|\\begin\{python\}(.*?)\\
 
 def code_block(text: str) -> str | None:
     """Read the last Python block, including the upstream LaTeX form."""
-    matches = list(CODE_BLOCK.finditer(text))
-    if matches:
-        return (matches[-1][1] or matches[-1][2]).strip()
+    for match in reversed(list(CODE_BLOCK.finditer(text))):
+        block = (match[1] or match[2] or "").strip()
+        if block:
+            return block
     return None
 
 

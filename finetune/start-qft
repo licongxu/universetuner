@@ -5,9 +5,9 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 method="${1:-}"
 case "$method" in
-  grpo|opsd|sft) ;;
+  grpo|grpo-easy|opsd|sft) ;;
   *)
-    echo "Usage: finetune/start-qft {grpo|opsd|sft} --name RUN [training arguments...]" >&2
+    echo "Usage: finetune/start-qft {grpo|grpo-easy|opsd|sft} --name RUN [training arguments...]" >&2
     exit 2
     ;;
 esac
@@ -21,7 +21,7 @@ export GIT_TERMINAL_PROMPT=0
 mkdir -p "$QFT_DATA_ROOT"
 exec 9>"$QFT_DATA_ROOT/.qft-bootstrap.lock"
 flock 9
-if [[ "$method" == grpo ]]; then
+if [[ "$method" == grpo || "$method" == grpo-easy ]]; then
   command -v "${QFT_BWRAP:-bwrap}" >/dev/null && command -v unshare >/dev/null ||
     { echo "Install bubblewrap and util-linux for GRPO." >&2; exit 2; }
 fi

@@ -183,7 +183,7 @@ def parser() -> argparse.ArgumentParser:
     inference.add_argument("--host", default="127.0.0.1")
     inference.add_argument("extra", nargs=argparse.REMAINDER)
 
-    for method in ("grpo", "opsd"):
+    for method in ("grpo", "opsd", "grpo-easy"):
         train = commands.add_parser(method, help=f"launch {method.upper()} on the visible TPU chips")
         train.add_argument("--model", type=absolute, default=BASE)
         train.add_argument("--maxtext", type=absolute, default=WORK / "maxtext")
@@ -211,11 +211,28 @@ def parser() -> argparse.ArgumentParser:
         train.add_argument("--temperature", type=float, default=1.0)
         train.add_argument("--rollout-hbm", type=float)
         train.add_argument("--optimizer", choices=("auto", "adamw", "sgd"), default="auto")
-        if method == "grpo":
+        if method in ("grpo", "grpo-easy"):
             train.add_argument("--generations", type=positive, default=4)
             train.add_argument("--kl", type=float, help="default: 0 on one chip, 0.04 on multiple chips")
         else:
             train.add_argument("--objective", choices=("jsd", "sampled"), default="sampled")
+
+        if method == "grpo-easy":
+            train.set_defaults(chips=4, tp=4, steps=2200, batch_size=4, generations=32,
+                               max_prompt=1280, max_completion=20000, learning_rate=1e-6,
+                               kl=0.0, optimizer="adamw", save_every=10)
+            train.add_argument("--rollout-concurrency", type=positive, default=32)
+            train.add_argument("--profile-tpu", action="store_true",
+                               help="test a full-length adapter backward pass and benchmark rollout concurrency")
+            train.add_argument("--eval-every", type=int, default=100)
+            train.add_argument("--eval-generations", type=positive, default=32)
+            train.add_argument("--seed", type=int, default=42)
+            train.add_argument("--resume-from", type=checkpoint_path,
+                               help="a finalized Easy GRPO step, or a run prefix to select its latest checkpoint")
+            train.add_argument("--replay-rollouts", type=checkpoint_path,
+                               help="a finalized rollout directory (or run prefix) to replay for the next step")
+            train.add_argument("--hours", type=float,
+                               help="save and stop at a step boundary within a training time budget")
 
     return cli
 
@@ -282,6 +299,10 @@ def main() -> None:
                 return
             if args.temperature <= 0 or args.learning_rate <= 0:
                 raise ValueError("Temperature and learning rate must be positive")
+            if args.method == "grpo-easy":
+                from universetuner.qft.paper_grpo import run
+                run(args)
+                return
             from universetuner.qft.train import run_training
 
             run_training(args)

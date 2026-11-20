@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Submit a single-host Easy GRPO attempt with an immutable source bundle.
+set -euo pipefail
+if (( $# < 2 )); then
+  echo "Usage: PROJECT=project finetune/flex-qft-grpo RUN HOURS [training options]" >&2
+  exit 2
+fi
+name=$1
+hours=$2
+shift 2
+: "${PROJECT:?Set PROJECT to the billed Google Cloud project}"
+[[ $name =~ ^[a-z]([-a-z0-9]{0,49}[a-z0-9])?$ && $hours =~ ^[1-9][0-9]{0,2}$ ]] && (( hours <= 168 )) ||
+  { echo "Choose a lowercase VM name and 1 to 168 run hours." >&2; exit 2; }
+archive="${QFT_ARCHIVE:-gs://tpu_2026_local_llm/finetune_detail/qft}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf -- "$tmp"' EXIT
+# Include the working recipe and implementation, even before a git push.
+tar -czf "$tmp/source.tgz" --exclude=__pycache__ --exclude='*.pyc' -C "$root" \
+  pyproject.toml src/universetuner/__init__.py src/universetuner/qft \
+  finetune/{qft,install-qft,start-qft,flex-qft-grpo,qft-tpu-requirements.lock,README.md} \
+  finetune/configs/qft_sft_easy_qwen3_30b_lora.yml
+digest=$(sha256sum "$tmp/source.tgz" | cut -d' ' -f1)
+bundle="$archive/_source/$digest.tgz"
+gcloud storage cp --no-clobber "$tmp/source.tgz" "$bundle"
+{
+  echo '#!/usr/bin/env bash'
+  echo 'set -euo pipefail'
+  printf 'export QFT_ARCHIVE=%q\n' "$archive"
+  for var in QFT_MODEL_URI QFT_DATASET_URI QFT_BASE_CHECKPOINT; do
+    [[ -z ${!var:-} ]] || printf 'export %s=%q\n' "$var" "${!var}"
+  done
+  echo 'export DEBIAN_FRONTEND=noninteractive HOME=/root'
+  echo 'apt-get -o DPkg::Lock::Timeout=600 update'
+  echo 'apt-get -o DPkg::Lock::Timeout=600 install -y git curl build-essential libnuma1 libibverbs1 util-linux bubblewrap'
+  printf 'gcloud storage cp %q /var/tmp/qft-source.tgz\n' "$bundle"
+  printf 'echo "%s  /var/tmp/qft-source.tgz" | sha256sum -c -\n' "$digest"
+  echo 'mkdir -p /opt/universetuner && tar xzf /var/tmp/qft-source.tgz -C /opt/universetuner'
+  # Compute the soft training deadline from boot, including dependency staging.
+  printf 'export QFT_DEADLINE_EPOCH=$(( $(date +%%s) - $(cut -d. -f1 /proc/uptime) + %d - 300 ))\n' "$((hours * 3600))"
+  printf 'exec /opt/universetuner/finetune/start-qft grpo-easy --name %q ' "$name"
+  if (( $# )); then printf '%q ' "$@"; fi
+  echo
+} > "$tmp/startup.sh"
+bash -n "$tmp/startup.sh"
+startup_hash=$(sha256sum "$tmp/startup.sh" | cut -d' ' -f1)
+startup_uri="$archive/_launch/$name/$startup_hash.sh"
+gcloud storage cp --no-clobber "$tmp/startup.sh" "$startup_uri"
+echo "Source bundle: $bundle"
+echo "Startup script: $startup_uri"
+# The Compute v1 API also works from TPU images whose bundled gcloud predates
+# the FLEX_START and queue duration command-line flags.
+python3 - "$name" "$hours" "$PROJECT" "${ZONE:-us-east5-a}" "$tmp/startup.sh" <<'PY'
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.error import HTTPError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+name, hours, project, zone, script = sys.argv[1:]
+duration = re.fullmatch(r"([1-9][0-9]*)([smhd])", os.environ.get("QUEUE_DURATION", "24h"))
+if not duration:
+    sys.exit("QUEUE_DURATION takes an integer and s, m, h or d, for example 24h")
+seconds = int(duration[1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[duration[2]]
+body = {
+    "name": name, "machineType": f"zones/{zone}/machineTypes/ct6e-standard-4t",
+    "scheduling": {"provisioningModel": "FLEX_START", "maxRunDuration": {"seconds": str(3600 * int(hours))},
+                   "instanceTerminationAction": "DELETE", "onHostMaintenance": "TERMINATE",
+                   "automaticRestart": False},
+    "params": {"requestValidForDuration": {"seconds": str(seconds)}},
+    "disks": [{"boot": True, "autoDelete": True, "initializeParams": {
+        "sourceImage": "projects/ubuntu-os-accelerator-images/global/images/family/ubuntu-accel-2204-amd64-tpu-v5e-v5p-v6e",
+        "diskSizeGb": "200"}}],
+    "networkInterfaces": [{"network": "global/networks/default",
+                           "accessConfigs": [{"type": "ONE_TO_ONE_NAT", "name": "External NAT"}]}],
+    "serviceAccounts": [{"email": os.environ.get("SERVICE_ACCOUNT", "default"),
+                         "scopes": ["https://www.googleapis.com/auth/cloud-platform"]}],
+    "metadata": {"items": [{"key": "startup-script", "value": Path(script).read_text()}]},
+}
+if os.environ.get("QFT_PREPARE_ONLY") == "1":
+    print(f"Prepared {name} in {zone} with {hours}h VM lifetime and {seconds}s queue validity.")
+    sys.exit(0)
+token = subprocess.check_output(["gcloud", "auth", "print-access-token"], text=True).strip()
+url = f"https://compute.googleapis.com/compute/v1/projects/{quote(project, safe='')}/zones/{quote(zone, safe='')}/instances"
+request = Request(url, data=json.dumps(body).encode(),
+                  headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+try:
+    with urlopen(request, timeout=60) as response:
+        operation = json.load(response)
+except HTTPError as error:
+    sys.exit(f"Compute Engine rejected the request ({error.code}): {error.read().decode()}")
+print(f"Submitted {name} in {zone}. Operation {operation['name']} ({operation['status']}).")
+PY

@@ -124,6 +124,7 @@ class RunArchive:
         if self.cloud:
             print(f"Experiment archive: {self.cloud}", flush=True)
         handler = logging.FileHandler(self.local / "train.log", encoding="utf8")
+        handler.setLevel(logging.INFO)
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
         root = logging.getLogger()
         root.addHandler(handler)
@@ -137,7 +138,7 @@ class RunArchive:
                     logging.exception("Could not publish failed run artifacts")
                 raise
             else:
-                self.finish("completed")
+                self.finish(getattr(self, "final_state", "completed"))
         finally:
             root.removeHandler(handler)
             handler.close()
