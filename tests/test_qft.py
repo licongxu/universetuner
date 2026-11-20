@@ -77,9 +77,9 @@ def test_cloud_checkpoint_default_and_local_override(tmp_path, monkeypatch):
 def test_rollout_perplexity_uses_token_logprobs(tmp_path):
     from types import SimpleNamespace
 
-    from universetuner.qft.archive import PolicyMetrics, RunArchive
+    from universetuner.qft.archive import ExperimentMetrics, RunArchive
 
-    metrics = PolicyMetrics(RunArchive(tmp_path, None, {}))
+    metrics = ExperimentMetrics(RunArchive(tmp_path, None, {}), policy_objective=True)
     metrics.log_rollout(SimpleNamespace(tokens=[[1, 2], [3]], logprobs=[[-1.0, -2.0], [-3.0]]), "train", 0)
     metrics.log("actor", "perplexity", 1.0, "train", 1)
     rows = [json.loads(line) for line in (tmp_path / "metrics.jsonl").read_text().splitlines()]

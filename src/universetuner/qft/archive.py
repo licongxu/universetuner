@@ -150,13 +150,14 @@ class RunArchive:
         self.upload(self.write_json("status.json", status))
 
 
-class PolicyMetrics:
-    """Append Tunix scalar metrics locally and publish them at save intervals."""
+class ExperimentMetrics:
+    """Append scalar training records in a common JSONL and CSV format."""
 
     fields = ("step", "split", "source", "metric", "value", "wall_time")
 
-    def __init__(self, archive: RunArchive):
+    def __init__(self, archive: RunArchive, *, policy_objective: bool):
         self.archive = archive
+        self.policy_objective = policy_objective
 
     def log(self, prefix, name, value, split, step):
         import numpy as np
@@ -165,7 +166,7 @@ class PolicyMetrics:
         if scalar.size != 1 or scalar.dtype.kind in "OUS":
             return
         value = float(scalar.item())
-        if name == "perplexity" and prefix != "rollout":
+        if self.policy_objective and name == "perplexity" and prefix != "rollout":
             name = "exp_objective"
         step = int(step)
         row = dict(step=step, split=str(split), source=prefix, metric=name,

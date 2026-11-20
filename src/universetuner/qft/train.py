@@ -9,7 +9,7 @@ from unittest.mock import patch
 import yaml
 
 from universetuner.qft import data
-from universetuner.qft.archive import PolicyMetrics, RunArchive, bucket_path
+from universetuner.qft.archive import ExperimentMetrics, RunArchive, bucket_path
 from universetuner.qft.model import MODEL_NAME
 
 MODULE = Path(__file__).resolve().parent
@@ -223,7 +223,7 @@ def run_training(args) -> None:
         "eligible_training_rows": kept, "total_training_rows": total,
         "staged_inputs": json.loads(inputs.read_text()) if inputs.is_file() else None,
     })
-    metrics = PolicyMetrics(archive)
+    metrics = ExperimentMetrics(archive, policy_objective=True)
     cluster_base = train_rl.rl_cluster_lib.RLCluster
     original_log = MetricsLogger.log
     original_save = CheckpointManager.save
