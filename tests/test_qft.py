@@ -130,3 +130,65 @@ def test_opsd_only_updates_student_context(objective):
     assert np.isfinite(value)
     assert np.any(np.asarray(grads.weights[1]) != 0)
     np.testing.assert_array_equal(grads.weights[2], np.zeros(4))
+
+
+def test_qft_sft_data_and_recipe_resolution(tmp_path, monkeypatch):
+    import gzip
+    from pathlib import Path
+    import yaml
+
+    from universetuner.qft.sft import resolve_sft_config
+    from universetuner.qft.sft_data import build_sft_data
+
+    for split, pid in (("train", "p1"), ("val", "p2")):
+        folder = tmp_path / "qft_easy_single_step" / split
+        folder.mkdir(parents=True)
+        (folder / f"{pid}.json").write_text(json.dumps({"problem_id": pid}))
+
+    sft_dir = tmp_path / "sft/qwen3-30b/easy"
+    sft_dir.mkdir(parents=True)
+    with gzip.open(sft_dir / "train.jsonl.gz", "wt") as handle:
+        handle.write(json.dumps({
+            "problem_id": "p1", "difficulty": "easy", "model": "Qwen/Qwen3-30B-A3B", "attempt_number": 1,
+            "conversations": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "short"}],
+        }) + "\n")
+        handle.write(json.dumps({
+            "problem_id": "p1", "difficulty": "easy", "model": "Qwen/Qwen3-30B-A3B", "attempt_number": 2,
+            "conversations": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "x " * 40}],
+        }) + "\n")
+    with gzip.open(sft_dir / "validation.jsonl.gz", "wt") as handle:
+        handle.write(json.dumps({
+            "problem_id": "p2", "difficulty": "easy", "model": "Qwen/Qwen3-30B-A3B", "attempt_number": 1,
+            "conversations": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "val"}],
+        }) + "\n")
+
+    class FakeTokenizer:
+        def apply_chat_template(self, messages, tokenize=False, add_generation_prompt=False):
+            text = " ".join(f"{m['role']}:{m['content']}" for m in messages)
+            return f"{text} assistant:" if add_generation_prompt else text
+
+        def __call__(self, text):
+            return {"input_ids": text.split()}
+
+    import transformers
+    monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained", lambda path: FakeTokenizer())
+
+    out = tmp_path / "sft-out"
+    stats = build_sft_data(tmp_path, out, tmp_path / "tok", teacher="qwen3-30b", difficulty="easy", max_length=10)
+    assert stats["train"]["rows"] == 1
+    assert stats["train"]["dropped_over_max_length"] == 1
+    assert stats["validation"]["rows"] == 1
+
+    recipe_path = Path(__file__).resolve().parents[1] / "finetune/configs/qft_sft_easy_qwen3_30b_lora.yml"
+    raw = yaml.safe_load(recipe_path.read_text())
+    args = parser().parse_args([
+        "sft", "--config", str(recipe_path), "--name", "test-sft",
+        "--data-root", str(tmp_path), "--steps", "12", "--grad-accum", "2", "--learning-rate", "1.5e-4",
+    ])
+    resolved = resolve_sft_config(raw, args)
+    assert resolved["hf_train_files"] == str(tmp_path / "datasets/verify_qft_prepared/sft-qwen3-30b-easy-L32768/train.jsonl")
+    assert resolved["steps"] == 12
+    assert resolved["gradient_accumulation_steps"] == 2
+    assert resolved["learning_rate"] == 1.5e-4
+    assert resolved["lora"]["lora_rank"] == 16
+    assert resolved["lora"]["lora_alpha"] == 32.0

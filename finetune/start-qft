@@ -52,6 +52,12 @@ if [[ ! -d "$source_dir/src/maxtext" ]]; then
   trap - EXIT
 fi
 "$root/finetune/qft" prepare-data
+if [[ "$method" == sft ]]; then
+  "$root/finetune/qft" prepare-sft-data \
+    --teacher "${QFT_SFT_TEACHER:-qwen3-30b}" \
+    --difficulty "${QFT_SFT_DIFFICULTY:-easy}" \
+    --max-length "${QFT_SFT_MAX_LENGTH:-32768}"
+fi
 "$root/finetune/qft" prepare-model --profile-only --maxtext-source "$source_dir"
 python -c 'from etils import epath; import os; p=epath.Path(os.environ["QFT_BASE_CHECKPOINT"]); assert (p/"_METADATA").is_file(), f"Missing MaxText checkpoint metadata: {p}"'
 flock -u 9

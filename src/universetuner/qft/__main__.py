@@ -9,8 +9,9 @@ import subprocess
 import sys
 
 from universetuner.qft.archive import BASE_OBJECTS, BASE_REVISION, DATASET_OBJECTS, DATASET_REVISION, DEFAULT_ARCHIVE
-from universetuner.qft.data import prepare_data
+from universetuner.qft.data import DIRECTORIES, prepare_data
 from universetuner.qft.model import MODEL_NAME, TEXT_ARCHITECTURE, make_text_model, prepare_maxtext
+from universetuner.qft.sft_data import TEACHERS, build_sft_data, sft_name
 
 DATA_ROOT = Path(os.environ.get("QFT_DATA_ROOT", "/mnt/data")).expanduser().resolve()
 BASE = DATA_ROOT / "local_llm_model/Qwen3.5-4B-Base"
@@ -131,6 +132,14 @@ def parser() -> argparse.ArgumentParser:
     prepare.add_argument("--dataset", type=absolute, default=DATASET)
     prepare.add_argument("--output", type=absolute, default=PREPARED)
 
+    prepare_sft = commands.add_parser("prepare-sft-data", help="prepare chat SFT JSONL files from rejection-sampled traces")
+    prepare_sft.add_argument("--dataset", type=absolute, default=DATASET)
+    prepare_sft.add_argument("--output", type=absolute, default=PREPARED)
+    prepare_sft.add_argument("--model", type=absolute, default=BASE)
+    prepare_sft.add_argument("--teacher", choices=TEACHERS, default="qwen3-30b")
+    prepare_sft.add_argument("--difficulty", choices=tuple(DIRECTORIES), default="easy")
+    prepare_sft.add_argument("--max-length", type=positive, default=32768)
+
     model = commands.add_parser("prepare-model", help="register and convert the HF base checkpoint")
     model.add_argument("--model", type=absolute, default=BASE)
     model.add_argument("--work", type=absolute, default=WORK)
@@ -150,12 +159,21 @@ def parser() -> argparse.ArgumentParser:
     sft = commands.add_parser("sft", help="run a MaxText SFT YAML recipe and archive the experiment on GCS")
     sft.add_argument("--config", type=absolute, required=True)
     sft.add_argument("--name", required=True)
+    sft.add_argument("--data-root", type=absolute, default=DATA_ROOT)
+    sft.add_argument("--model", type=absolute, default=BASE)
+    sft.add_argument("--checkpoint", type=checkpoint_path,
+                     default=os.environ.get("QFT_BASE_CHECKPOINT", str(WORK / "converted/0/items")))
     sft.add_argument("--maxtext", type=absolute, default=WORK / "maxtext")
     sft.add_argument("--tunix-runtime", type=absolute, default=WORK / "tunix-runtime")
     sft.add_argument("--output", type=absolute, default=WORK / "runs")
     sft.add_argument("--archive", default=os.environ.get("QFT_ARCHIVE", DEFAULT_ARCHIVE))
     sft.add_argument("--local-only", action="store_true")
-    sft.add_argument("--save-every", type=positive, default=25)
+    sft.add_argument("--no-checkpoints", action="store_true", help="skip checkpoints for smoke tests")
+    sft.add_argument("--save-every", type=positive, default=100)
+    sft.add_argument("--steps", type=positive)
+    sft.add_argument("--learning-rate", type=float)
+    sft.add_argument("--grad-accum", type=positive)
+    sft.add_argument("--eval-every", type=int)
 
     inference = commands.add_parser("serve", help="serve a text model with TPU tensor parallelism")
     inference.add_argument("--model", type=absolute, required=True)
@@ -225,6 +243,12 @@ def main() -> None:
             (DATA_ROOT / "qft-inputs.json").write_text(json.dumps(inputs, indent=2) + "\n")
         elif args.method == "prepare-data":
             print(prepare_data(args.dataset, args.output))
+        elif args.method == "prepare-sft-data":
+            target = args.output / sft_name(args.teacher, args.difficulty, args.max_length)
+            print(json.dumps(build_sft_data(
+                args.dataset, target, args.model,
+                teacher=args.teacher, difficulty=args.difficulty, max_length=args.max_length,
+            ), indent=2))
         elif args.method == "prepare-model":
             convert(args)
         elif args.method == "text-model":

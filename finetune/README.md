@@ -183,16 +183,38 @@ perplexity requires an evaluation split in the recipe. GRPO and OPSD loss
 are policy objectives. Tunix's exponential of that objective is recorded
 as `exp_objective`.
 
-For an SFT recipe using the same model and local training data:
+For the QFT Easy paper-baseline SFT recipe (`Qwen3.5-4B-Base`, LoRA `r=16`,
+`alpha=32`, 32,768 packed context, Qwen3-30B-A3B teacher traces on the official
+Easy split, 5 epochs / 500 steps at 262K tokens/step):
 
 ```bash
-./finetune/qft sft --config /absolute/path/to/qft-sft.yml \
-  --name qft-sft-001 --save-every 10
+./finetune/qft prepare-sft-data --teacher qwen3-30b --difficulty easy --max-length 32768
+./finetune/qft sft \
+  --config finetune/configs/qft_sft_easy_qwen3_30b_lora.yml \
+  --name qft-sft-easy-qwen3-30b-lora-001 \
+  --save-every 100
 ```
 
-On a fresh VM, set the SFT recipe's `base_config` and `tokenizer_path` to
-the staged MaxText profile and HF directory, and `load_parameters_path`
-to `gs://tpu_2026_local_llm/models/Qwen3.5-4B-Base-maxtext/0/items`.
+The recipe uses `${QFT_DATA_ROOT}`, `${QFT_MAXTEXT}`, `${QFT_MODEL}`, and
+`${QFT_BASE_CHECKPOINT}` placeholders that `finetune/qft sft` resolves
+automatically, and `finetune/start-qft sft` runs `prepare-sft-data` before
+launching training. On a fresh Flex Start TPU VM:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive GIT_TERMINAL_PROMPT=0
+apt-get update
+apt-get install -y git curl build-essential libnuma1 libibverbs1 util-linux
+git clone --branch finetune_qft "$REPO_URL" /opt/universetuner
+git -C /opt/universetuner checkout --detach "$REPO_REVISION"
+# 1 chip (v6e-1): default grad_accum=8 (~9.8h for 5 epochs).
+# 4 chips (v6e-4): pass --grad-accum 2 to keep the same 262K-token global batch (~2.5h).
+exec /opt/universetuner/finetune/start-qft sft \
+  --config /opt/universetuner/finetune/configs/qft_sft_easy_qwen3_30b_lora.yml \
+  --name qft-sft-easy-qwen3-30b-lora-flex-001 \
+  --save-every 100
+```
 
 Convert the base model or export a trained actor before inference:
 

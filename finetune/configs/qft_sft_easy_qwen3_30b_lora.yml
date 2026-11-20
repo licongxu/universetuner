@@ -1,0 +1,75 @@
+# VerifiableQFT Easy baseline: Qwen3.5-4B-Base + LoRA (r=16, alpha=32)
+# Teacher traces: Qwen3-30B-A3B on official Easy split (3,761 traces / 900 solved
+# problems out of 1,026; 24.08M tokens; max length 26,707 <= 32,768 -> 0 dropped).
+# Held-out validation loss: 267 traces / 67 solved problems out of 80 official Easy val.
+#
+# Paper alignment (arXiv:2604.18936v2 Sec. 6.2 & App. H):
+# - 32,768 packed context, completion-only loss, 5 epochs (~500 optimizer steps)
+# - Effective global batch size = 8 x 32,768 = 262,144 tokens/step
+#   (1 chip: per_device_batch_size=1, gradient_accumulation_steps=8;
+#    4 chips: pass --grad-accum 2 to keep the exact same 262K-token global batch)
+# - AdamW, weight_decay=0.01, 10% warmup, cosine decay, peak LR=2.0e-4 (10x full-FT 2e-5)
+# - LoRA r=16, alpha=32 on Full Attention (q/k/v/o), MLP (gate/up/down),
+#   and Gated DeltaNet (fused in_proj_qkvz + out_proj; excludes in_proj_ba).
+# - Note: MaxText/Qwix currently fixes lora_dropout=0.0; weight_decay=0.01 regularizes.
+
+base_config: "${QFT_MAXTEXT}/src/maxtext/configs/post_train/sft.yml"
+model_name: qwen3.5-4b-base
+load_parameters_path: "${QFT_BASE_CHECKPOINT}"
+tokenizer_path: "${QFT_MODEL}"
+
+dataset_type: hf
+hf_path: json
+hf_train_files: "${QFT_DATA_ROOT}/datasets/verify_qft_prepared/sft-qwen3-30b-easy-L32768/train.jsonl"
+hf_eval_files: "${QFT_DATA_ROOT}/datasets/verify_qft_prepared/sft-qwen3-30b-easy-L32768/validation.jsonl"
+train_split: train
+hf_eval_split: train
+train_data_columns: ["messages"]
+eval_data_columns: ["messages"]
+sft_train_on_completion_only: true
+packing: true
+num_epoch: 6
+enable_data_shuffling: true
+data_shuffle_seed: 42
+
+# 5 epochs over 24.08M tokens at 8 x 32,768 = 262,144 tokens/step (~98 steps/epoch)
+steps: 500
+per_device_batch_size: 1
+eval_per_device_batch_size: 1
+gradient_accumulation_steps: 8
+max_target_length: 32768
+eval_interval: 100
+eval_steps: 10
+
+dtype: bfloat16
+weight_dtype: bfloat16
+grad_dtype: bfloat16
+opt_type: adamw
+learning_rate: 2.0e-4
+lr_schedule_type: cosine
+warmup_steps_fraction: 0.1
+learning_rate_final_fraction: 0.1
+adam_b1: 0.9
+adam_b2: 0.95
+adam_eps: 1.0e-8
+adam_weight_decay: 0.01
+gradient_clipping_threshold: 1.0
+
+remat_policy: full
+scan_layers: true
+param_scan_axis: 0
+num_vocab_tiling: 64
+use_multimodal: false
+
+lora:
+  enable_lora: true
+  lora_rank: 16
+  lora_alpha: 32.0
+  lora_module_path: "decoder/.*(attention/attention/(query|key|value|out)|attention/(in_proj_qkvz|out_proj)|mlp/(wi_0|wi_1|wo))"
+
+enable_checkpointing: true
+save_checkpoint_on_start: false
+checkpoint_period: 100
+async_checkpointing: false
+enable_tensorboard: true
+log_config: false
