@@ -1,49 +1,59 @@
-## Agentic paper dataset
+## Verifiable QFT fine-tuning
 
-Use the `tpu_rl` virtual environment for this work, including data preparation, training, and inference. Activate it before any command:
+This branch adapts projection-sampled SFT to graduate-level quantum field theory questions. Train each user-selected base model to produce a derivation and an executable solution that passes the problem's supplied tests. Check MaxText and TPU inference support for each model before choosing a training recipe or sequence length.
 
-```
+### Environment
+
+Activate `tpu_rl` before data preparation, training, inference, or repository checks.
+
+```bash
 source ~/envs/tpu_rl/bin/activate
 ```
 
-Inference on this TPU uses the latest `vllm-tpu` release and the matching `tpu-inference`. That is the TPU build. Do not install the CUDA `vllm` package, and do not stay on `vllm-tpu` 0.25.0.
+This VM has one TPU v6e chip with 32 GB HBM. The launchers use the patched MaxText checkout at `~/software/maxtext` (override with `MAXTEXT_ROOT` where supported). It contains the dense Ornith model mapping and training changes. For repository tests, expose its `src` directory with `PYTHONPATH=${MAXTEXT_ROOT:-$HOME/software/maxtext}/src python -m pytest -q`.
 
+Use the latest stable `vllm-tpu` and matching `tpu-inference` for inference with `./serve`. The verified pair on this VM is 0.33.0. Use the TPU distributions. Run training and standalone serving in sequence so they can share the chip. Check prompt-token log probabilities as well as generation before using a model for projection sampling. The local MiniCPM5-2B checkpoint passed both checks on the TPU. Ornith served text completions. The TPU backend rejected prompt log probabilities for Ornith's multimodal architecture even with text-only serving enabled.
 
-Bucket: `gs://lxu-hpc-backup-20261102/rds/agentic_paper_dataset/`
+### Base model
 
-The VM service account `35288729665-compute@developer.gserviceaccount.com` has `roles/storage.objectViewer`. Read the bucket in place. Copy files onto the machine only when the user asks. Leave the PDFs in GCS.
+Use [Qwen3.5-4B-Base](https://huggingface.co/Qwen/Qwen3.5-4B-Base) for the first QFT experiment. The Hugging Face snapshot is in `/mnt/data/local_llm_model/Qwen3.5-4B-Base`, revision `1001bb4d826a52d1f399e183466143f4da7b741b`. Put Qwen3.5-4B-Base run artifacts in `/mnt/data/local_llm_model/Qwen3.5-4B-Base_checkpoints`.
 
-The backup is a partial fetch of a planned corpus: pre-2022 refereed articles with an arXiv PDF, ranked by ADS citation count, 40 primary classes × 250. What is actually there is 892 PDFs and 10,000 human paragraphs from 561 of those PDFs.
+- TPU inference passed with `vllm-tpu` and `tpu-inference` 0.33.0. The original Hugging Face architecture returned text and generated-token log probabilities. Its multimodal runner rejected prompt-token log probabilities. The text-only test copy at `/tmp/universetuner-qwen35-4b-base-text-only` uses `Qwen3_5ForCausalLM` and the original language tensors. It returned prompt-token log probabilities and matched the original model's short greedy completion.
+- For MaxText, use `model_name=qwen3.5-4b-base` and the isolated MaxText copy inside the checkpoint directory. Set `MAXTEXT_ROOT` to `/mnt/data/local_llm_model/Qwen3.5-4B-Base_checkpoints/maxtext` and use its `src` on `PYTHONPATH`. The converted bf16 text checkpoint is under `converted/0/items`. The model profile ties the token embeddings and output head and uses Qwen's unscaled output projection. The local `smoke-sft.yml` is the single-chip LoRA SFT recipe. The smoke test completed one 2,048-token-context bf16 LoRA step on a real VerifiableQFT trace and wrote an adapter under `runs/qft-qwen35-4b-base-tied-head-lora-smoke/checkpoints/1`.
 
-Training target: Ornith-1.5-9B should write one paragraph that sounds like these papers when the scientific content and the previous paragraph are fixed. This does not teach full-paper structure or new results.
+### Data
 
-Hardware is one TPU v6e chip (32GB HBM). Ornith-1.5-9B is about 18GB in bf16.
+Use the local [VerifiableQFT](https://huggingface.co/datasets/nswoodward/VerifiableQFT) snapshot at `/mnt/data/datasets/verify_qft`, revision `33dae1a80c117c93eab4f03dce5153edf4a5b3eb`. Keep raw inputs in that snapshot and put derived datasets and checkpoints in separate QFT run directories outside the Git checkout.
 
-Checkpoints for this run go to `/mnt/data/local_llm_model/paper_writier_checkpoints`. `~/local_llm_model` is a symlink to `/mnt/data/local_llm_model`. Do not write them into the Gemma checkpoint tree.
+The GCS copy is pending write access. The VM service account lacks bucket creation in `tpu-2026` and can only read and list objects in the existing backup bucket.
 
-### Files
+| Input | Use |
+| --- | --- |
+| `qft_{easy_single_step,medium_single_step,hard_multi_step}/train/*.json` | 2,588 training questions with reference solutions, Python implementations, and verifier cases |
+| The same directories under `val/*.json` | 240 held-out questions, 80 per difficulty |
+| `sft/combined/combined/train.jsonl.gz` | 24,918 verified expert conversations covering 2,454 train problems |
+| `sft/combined/combined/validation.jsonl.gz` | 2,050 held-out expert conversations covering 216 validation problems |
+| `reward.py` and `problem_details.test` | Upstream scoring logic and per-problem verifier cases |
 
-| File | What it is |
-|---|---|
-| `SOURCE.txt` | Collection plan described above |
-| `pdfs/` | 892 PDFs, about 2.1GB, grouped by arXiv class. Not a training input |
-| `metadata.jsonl` | 892 rows: bibcode, subfield, title, authors, year, citation_count, journal, bibstem, doi, arxiv_id, abstract, pdf, bytes |
-| `failures.jsonl` | 308 download failures, 303 of them HTTP 406 |
-| `y_human.jsonl` | 10,000 human paragraphs from 561 PDFs, with section, citations, and previous/following context. 54MB |
-| `y_human_synthetic.qwen38.jsonl` | 10,000 paired rows, one per human paragraph. This is the training file. 119MB |
-| `y_human_synthetic.jsonl` | 62-row DeepSeek pilot |
-| `y_human_synthetic.pilot-v1.jsonl` | 1 row |
-| `y_human_synthetic.pilot-v2.jsonl` | 2 rows |
-| `*.log`, `*.pid` | Generation logs, not examples |
+Use `(difficulty, problem_id)` as the join key. The same ID can occur in multiple tiers. The combined SFT files already include the per-teacher and per-difficulty subsets. SFT rows carry `conversations` with `role` and `content`. Map the SFT row's `conversations` to MaxText's `messages` column. Preserve the derivation, answer, and Python solution when formatting for the selected model's chat template. Keep validation problems and their expert traces out of SFT, projection sampling, rollouts, and training-time reward inputs. During held-out generation, give the model only the question and the response format. Run generated Python in an isolated worker with restricted filesystem and network access. The upstream scorer uses a subprocess and timeout, which limit runtime but leave the worker with the invoking user's privileges.
 
-### Training row
+### References
 
-`y_human_synthetic.qwen38.jsonl` carries the human fields (`pdf`, `subfield`, `section`, `paragraph`, `n_words`, `citations_used`, `prev_context`, `after_context`) plus `input_prompt`, `ai_slop_paragraph`, `thinking_chain`, `structured_notes`, `input_style`, `synthetic_id`, and `generation`.
+- [Finetuning with Sampling: SFT Learns Better Than You Think](https://arxiv.org/abs/2610.02140) describes the projection sampler.
+- [Self-Distilled Reasoner: On-Policy Self-Distillation for Large Language Models](https://arxiv.org/abs/2601.18734) describes OPSD.
+- [Fine-Tuning Small Reasoning Models for Quantum Field Theory, v2](https://arxiv.org/abs/2604.18936v2) describes the QFT dataset and training baselines.
 
-Every row was synthesized by `qwen3.8-flash-next-unsloth-ud-q4_k_xl`, `generation.version` 3, `semantic_reviewed` false. Every `thinking_chain` starts with `<think>`.
+### Experiment
 
-`input_style` counts: rewrite 1735, contextual 1699, structured_notes 1676, rewrite_with_context 1634, compact_brief 1633, editor_brief 1623.
+1. Record untuned base-model performance on all 240 raw validation problems. Use verifier pass rate overall and by difficulty. Record extraction failures and truncation separately. Use the existing GPQA or MMLU-Pro evaluators to measure retention on a fixed set of general science or reasoning questions.
+2. Train a vanilla SFT baseline on verified expert traces for a fixed subset of training problems. Use completion-only loss.
+3. For projection-sampled SFT, use the same frozen base model to generate expert-conditioned proposals, resample suffixes in blocks, and score each candidate under the question-only model and the expert-conditioned proposal distribution. Use the Metropolis–Hastings likelihood ratio with forward and reverse proposal probabilities. Verify complete candidates against the problem's training tests and retain only passing solutions. Keep the expert trace and verifier out of the final SFT prompt. Log proposal cost, attempt counts, and verified coverage.
+4. Compare vanilla SFT, projection-sampled SFT, and a verifier-reward GRPO baseline once that path is ready. For each model, use the same starting checkpoint across methods, matched training problem coverage for the SFT comparison, and identical held-out prompts, generation budgets, and verifier settings. Report coverage and training and rollout costs.
 
-Paragraph length: median 135 words, 90th percentile 211, max 374. Largest sections: introduction 2594, methods 1024, abstract 414, conclusion 357, results 296. The rows cover 39 subfields. `citations_used` is empty on 4755 rows. `prev_context` is `None` on 414 abstracts.
+### Inherited stack
 
-`structured_notes` is present on every row and has `task_instruction`, `purpose`, `core_claims`, `facts_and_numbers`, `conditions_and_limitations`, `equations`, `citations`, `previous_context_link`, and `source_issues`.
+The branch starts from `helloworld` at `fb934fc`. The paper-style Ornith QLoRA SFT recipe in `finetune/run sft_ornith_paper` completed a one-step TPU smoke test and is a working MaxText reference. The existing GRPO planner in `universetuner.setup` generates a parquet job and processor for MaxText `train_rl`. The generated job includes a `lora` block that this MaxText `RLConfig` rejects. The inherited RL defaults also enable Pathways and eval batches, use built-in math rewards, and leave the local eval file unset. A temporary single-chip GRPO smoke config loaded the local parquet batch and restored Gemma 4 E2B on TPU. The default rollout backend then failed because it has no `gemma4-e2b` weight mapping. QFT GRPO needs a validated rollout backend for the selected model, verifier metadata in the rollout rows, and a reward adapter. The projection sampler and QFT training and evaluation entry points are experiment work for this branch.
+
+### Multi-chip QFT jobs
+
+Use `finetune/qft` and the setup and launch commands in [finetune/README.md](finetune/README.md#verifiableqft-on-tpu). The QFT launcher supplies a text-only MaxText rollout model, official split membership, and separate GRPO and OPSD train paths. GRPO uses isolated execution for the QFT verifier. OPSD samples only from the student question, conditions the stop-gradient teacher on the reference solution, and scores the same sampled continuation under both contexts. The QFT launcher configures one JAX controller and supports selecting tensor parallelism independently of chip count.

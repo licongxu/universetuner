@@ -1,0 +1,208 @@
+"""Command-line entry points for QFT training and inference."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from universetuner.qft.data import prepare_data
+from universetuner.qft.model import MODEL_NAME, TEXT_ARCHITECTURE, make_text_model, prepare_maxtext
+
+BASE = Path("/mnt/data/local_llm_model/Qwen3.5-4B-Base")
+WORK = BASE.with_name(f"{BASE.name}_checkpoints")
+DATASET = Path("/mnt/data/datasets/verify_qft")
+PREPARED = DATASET.with_name("verify_qft_prepared")
+REPO = Path(__file__).resolve().parents[3]
+
+
+def absolute(value: str) -> Path:
+    return Path(value).expanduser().resolve()
+
+
+def positive(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be positive")
+    return number
+
+
+def maxtext_environment(root: Path) -> None:
+    source = root / "src"
+    if not (source / "maxtext/configs/models" / f"{MODEL_NAME}.yml").is_file():
+        raise ValueError(f"The QFT MaxText profile is missing under {source}. Run prepare-model first.")
+    os.environ["PYTHONPATH"] = os.pathsep.join([str(source), str(REPO / "src"), os.environ.get("PYTHONPATH", "")])
+    sys.path.insert(0, str(source))
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+
+def convert(args) -> None:
+    maxtext = args.work / "maxtext"
+    checkpoint = args.work / "converted"
+    if not maxtext.exists():
+        prepare_maxtext(args.maxtext_source, args.model, maxtext)
+    maxtext_environment(maxtext)
+    if checkpoint.exists():
+        if (checkpoint / "0/items/_METADATA").is_file():
+            print(checkpoint / "0/items")
+            return
+        raise ValueError(f"Found an incomplete conversion at {checkpoint}")
+    subprocess.run([
+        sys.executable, "-m", "maxtext.checkpoint_conversion.to_maxtext",
+        str(maxtext / "src/maxtext/configs/base.yml"),
+        f"model_name={MODEL_NAME}", f"base_output_directory={checkpoint}",
+        "run_name=qft-qwen35-4b-convert", "scan_layers=true", "param_scan_axis=0",
+        "use_multimodal=false", "skip_jax_distributed_system=true", "log_config=false",
+        "dtype=bfloat16", "weight_dtype=bfloat16", f"--hf_model_path={args.model}",
+        "--save_dtype=bfloat16", "--simulated_cpu_devices_count=1",
+    ], check=True)
+
+
+def export_model(args) -> None:
+    maxtext_environment(args.maxtext)
+    if args.output.exists() or not args.checkpoint.is_dir():
+        raise ValueError("Export requires an existing parameter checkpoint and a new output directory")
+    temporary = args.output.with_name(f"{args.output.name}.exporting")
+    if temporary.exists():
+        raise FileExistsError(temporary)
+    subprocess.run([
+        sys.executable, "-m", "maxtext.checkpoint_conversion.to_huggingface",
+        str(args.maxtext / "src/maxtext/configs/base.yml"),
+        f"model_name={MODEL_NAME}", f"load_parameters_path={args.checkpoint}",
+        f"base_output_directory={temporary}", f"--hf_model_path={args.model}",
+        "run_name=qft-export", "scan_layers=true", "param_scan_axis=0", "use_multimodal=false",
+        "hardware=cpu", "skip_jax_distributed_system=true", "log_config=false",
+        "dtype=bfloat16", "weight_dtype=bfloat16",
+    ], check=True, env={**os.environ, "JAX_PLATFORMS": "cpu"})
+    config = temporary / "config.json"
+    payload = json.loads(config.read_text())
+    payload["architectures"] = [TEXT_ARCHITECTURE]
+    config.write_text(json.dumps(payload, indent=2) + "\n")
+    temporary.replace(args.output)
+
+
+def serve(args) -> None:
+    if args.tp not in (1, 2, 4):
+        raise ValueError("For Qwen3.5-4B choose tensor parallelism 1, 2 or 4")
+    config = json.loads((args.model / "config.json").read_text())
+    if config["architectures"] != [TEXT_ARCHITECTURE]:
+        raise ValueError("Run text-model or export first to enable prompt log probabilities")
+    command = [
+        str(REPO / "serve"), "--model", str(args.model), "--tp", str(args.tp),
+        "--host", args.host, "--port", str(args.port), "--max-model-len", str(args.max_length),
+        "--", "--no-enable-prefix-caching",
+    ]
+    command.extend(args.extra)
+    os.execv(command[0], command)
+
+
+def parser() -> argparse.ArgumentParser:
+    cli = argparse.ArgumentParser(description=__doc__)
+    commands = cli.add_subparsers(dest="method", required=True)
+
+    prepare = commands.add_parser("prepare-data", help="prepare the pinned QFT train and held-out data")
+    prepare.add_argument("--dataset", type=absolute, default=DATASET)
+    prepare.add_argument("--output", type=absolute, default=PREPARED)
+
+    model = commands.add_parser("prepare-model", help="register and convert the HF base checkpoint")
+    model.add_argument("--model", type=absolute, default=BASE)
+    model.add_argument("--work", type=absolute, default=WORK)
+    model.add_argument("--maxtext-source", type=absolute, default=Path.home() / "software/maxtext")
+
+    text = commands.add_parser("text-model", help="prepare a text-only vLLM copy of the base")
+    text.add_argument("--model", type=absolute, default=BASE)
+    text.add_argument("--output", type=absolute, required=True)
+
+    export = commands.add_parser("export", help="export an RL actor parameter checkpoint to vLLM")
+    export.add_argument("--model", type=absolute, default=BASE)
+    export.add_argument("--maxtext", type=absolute, default=WORK / "maxtext")
+    export.add_argument("--checkpoint", type=absolute, required=True)
+    export.add_argument("--output", type=absolute, required=True)
+
+    inference = commands.add_parser("serve", help="serve a text model with TPU tensor parallelism")
+    inference.add_argument("--model", type=absolute, required=True)
+    inference.add_argument("--tp", type=positive, default=1)
+    inference.add_argument("--max-length", type=positive, default=8192)
+    inference.add_argument("--port", type=positive, default=8000)
+    inference.add_argument("--host", default="127.0.0.1")
+    inference.add_argument("extra", nargs=argparse.REMAINDER)
+
+    for method in ("grpo", "opsd"):
+        train = commands.add_parser(method, help=f"launch {method.upper()} on the visible TPU chips")
+        train.add_argument("--model", type=absolute, default=BASE)
+        train.add_argument("--maxtext", type=absolute, default=WORK / "maxtext")
+        train.add_argument("--tunix-runtime", type=absolute, default=WORK / "tunix-runtime")
+        train.add_argument("--checkpoint", type=absolute, default=WORK / "converted/0/items")
+        train.add_argument("--data", type=absolute, default=PREPARED)
+        train.add_argument("--output", type=absolute, default=WORK / "runs")
+        train.add_argument("--verifier", type=absolute, default=DATASET / "reward.py")
+        train.add_argument("--name", required=True)
+        train.add_argument("--chips", type=positive)
+        train.add_argument("--tp", type=positive)
+        train.add_argument("--pathways", action="store_true")
+        train.add_argument("--dry-run", action="store_true")
+        train.add_argument("--steps", type=positive, default=100)
+        train.add_argument("--save-every", type=positive, default=25)
+        train.add_argument("--no-checkpoints", action="store_true", help="skip an actor checkpoint for smoke tests")
+        train.add_argument("--batch-size", type=positive, default=1)
+        train.add_argument("--max-prompt", type=positive, default=3072 if method == "opsd" else 2048)
+        train.add_argument("--max-completion", type=positive, default=1024 if method == "opsd" else 2048)
+        train.add_argument("--learning-rate", type=float, default=2e-6)
+        train.add_argument("--temperature", type=float, default=1.0)
+        train.add_argument("--rollout-hbm", type=float)
+        train.add_argument("--optimizer", choices=("auto", "adamw", "sgd"), default="auto")
+        if method == "grpo":
+            train.add_argument("--generations", type=positive, default=4)
+            train.add_argument("--kl", type=float, default=0.04)
+        else:
+            train.add_argument("--objective", choices=("jsd", "sampled"), default="sampled")
+
+    return cli
+
+
+def main() -> None:
+    cli = parser()
+    args = cli.parse_args()
+    try:
+        if args.method == "prepare-data":
+            print(prepare_data(args.dataset, args.output))
+        elif args.method == "prepare-model":
+            convert(args)
+        elif args.method == "text-model":
+            make_text_model(args.model, args.output)
+        elif args.method == "export":
+            export_model(args)
+        elif args.method == "serve":
+            if args.extra[:1] == ["--"]:
+                args.extra = args.extra[1:]
+            serve(args)
+        else:
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", args.name):
+                raise ValueError("Use a run name made of letters, digits, periods, underscores or hyphens")
+            if args.temperature <= 0 or args.learning_rate <= 0:
+                raise ValueError("Temperature and learning rate must be positive")
+            if not args.dry_run:
+                maxtext_environment(args.maxtext)
+                if args.tunix_runtime.is_dir():
+                    os.environ["PYTHONPATH"] = f"{args.tunix_runtime}{os.pathsep}{os.environ['PYTHONPATH']}"
+                    sys.path.insert(0, str(args.tunix_runtime))
+                for env, value in {
+                    "JAX_RANDOM_WEIGHTS": "1",
+                    "NEW_MODEL_DESIGN": "1",
+                    "VLLM_ENABLE_V1_MULTIPROCESSING": "0",
+                    "TPU_BACKEND_TYPE": "jax",
+                    "TOKENIZERS_PARALLELISM": "false",
+                }.items():
+                    os.environ.setdefault(env, value)
+            from universetuner.qft.train import run_training
+
+            run_training(args)
+    except (OSError, ValueError) as error:
+        cli.exit(2, f"qft: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

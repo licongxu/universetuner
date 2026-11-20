@@ -1,0 +1,591 @@
+diff --git a/src/maxtext/checkpoint_conversion/utils/hf_model_configs.py b/src/maxtext/checkpoint_conversion/utils/hf_model_configs.py
+index f7ad0c787..495d4d36f 100644
+--- a/src/maxtext/checkpoint_conversion/utils/hf_model_configs.py
++++ b/src/maxtext/checkpoint_conversion/utils/hf_model_configs.py
+@@ -17,6 +17,9 @@ This config defines the architectural configurations of the Hugging Face version
+ """
+
+
++import json
++import os
++
+ import transformers
+
+ if transformers.__version__ >= "5.0.0":  # pyrefly: ignore[missing-attribute]
+@@ -1609,6 +1612,73 @@ except AttributeError:
+   qwen3_5_397b_a17b_config = PTConfig(**qwen3_5_397b_a17b_dict)  # pytype: disable=wrong-arg-types
+
+
++class _DictConfig:
++  """Config loaded from the on-disk Ornith checkpoint.
++
++  Conversion reads it through to_dict(). Saving also needs model_type and
++  to_json_file. The checkpoint already names Qwen3_5ForConditionalGeneration,
++  so a later causal-LM architecture fill-in must not replace that name.
++  """
++
++  def __init__(self, payload: dict):
++    self._payload = dict(payload)
++
++  def to_dict(self) -> dict:
++    return self._payload
++
++  @property
++  def model_type(self):
++    return self._payload.get("model_type")
++
++  @property
++  def architectures(self):
++    return self._payload.get("architectures")
++
++  @architectures.setter
++  def architectures(self, value):
++    if self._payload.get("architectures"):
++      return
++    self._payload["architectures"] = value
++
++  def to_json_string(self) -> str:
++    return json.dumps(self._payload, indent=2, sort_keys=True) + "\n"
++
++  def to_json_file(self, path: str) -> None:
++    with open(path, "w", encoding="utf-8") as handle:
++      handle.write(self.to_json_string())
++
++
++def _ornith_9b_payload() -> dict:
++  """Ornith-1.5-9B config. Prefer the on-disk checkpoint config when it is present."""
++  path = "/mnt/data/local_llm_model/ornith-1.5-9b/config.json"
++  if os.path.isfile(path):
++    with open(path, encoding="utf-8") as handle:
++      return json.load(handle)
++  return {
++      "architectures": ["Qwen3_5ForConditionalGeneration"],
++      "model_type": "qwen3_5",
++      "text_config": {
++          "full_attention_interval": 4,
++          "head_dim": 256,
++          "hidden_size": 4096,
++          "intermediate_size": 12288,
++          "linear_conv_kernel_dim": 4,
++          "linear_key_head_dim": 128,
++          "linear_num_key_heads": 16,
++          "linear_num_value_heads": 32,
++          "linear_value_head_dim": 128,
++          "model_type": "qwen3_5_text",
++          "num_attention_heads": 16,
++          "num_hidden_layers": 32,
++          "num_key_value_heads": 4,
++          "vocab_size": 248320,
++      },
++  }
++
++
++qwen3_5_9b_config = _DictConfig(_ornith_9b_payload())
++
++
+ # from https://huggingface.co/mistralai/Mixtral-8x7B-Instruct-v0.1/blob/main/config.json
+ mixtral_8x7b_dict = {
+     "architectures": ["MixtralForCausalLM"],
+@@ -2031,6 +2101,7 @@ HF_MODEL_CONFIGS = {
+     "gpt-oss-120b": gpt_oss_120b_config,
+     "qwen3-omni-30b-a3b": qwen3_omni_30b_a3b_config,
+     "qwen3-next-80b-a3b": qwen3_next_80b_a3b_config,
++    "qwen3.5-9b": qwen3_5_9b_config,
+     "qwen3.5-397b-a17b": qwen3_5_397b_a17b_config,
+     "qwen3.5-397b-a17b-fp8": qwen3_5_397b_a17b_config,
+     "qwen3.5-35b-a3b": qwen3_5_35b_a3b_config,
+diff --git a/src/maxtext/checkpoint_conversion/utils/hf_shape.py b/src/maxtext/checkpoint_conversion/utils/hf_shape.py
+index 44022cd30..9e76a6cf3 100644
+--- a/src/maxtext/checkpoint_conversion/utils/hf_shape.py
++++ b/src/maxtext/checkpoint_conversion/utils/hf_shape.py
+@@ -704,16 +704,20 @@ def QWEN3_5_HF_WEIGHTS_TO_SHAPE(config):
+   vocab_size = config["vocab_size"]
+   num_attention_heads = config["num_attention_heads"]
+   num_key_value_heads = config["num_key_value_heads"]
+-  num_experts = config["num_experts"]
+   head_dim = config["head_dim"]
+   linear_conv_kernel_dim = config["linear_conv_kernel_dim"]
+   linear_key_head_dim = config["linear_key_head_dim"]
+   linear_value_head_dim = config["linear_value_head_dim"]
+   linear_num_key_heads = config["linear_num_key_heads"]
+   linear_num_value_heads = config["linear_num_value_heads"]
+-  moe_intermediate_size = config["moe_intermediate_size"]
+-  shared_expert_intermediate_size = config["shared_expert_intermediate_size"]
+   cycle_interval = config["full_attention_interval"]
++  is_dense = not config.get("num_experts")
++  if is_dense:
++    intermediate_size = config["intermediate_size"]
++  else:
++    num_experts = config["num_experts"]
++    moe_intermediate_size = config["moe_intermediate_size"]
++    shared_expert_intermediate_size = config["shared_expert_intermediate_size"]
+
+   # --- Calculated Values ---
+   q_dim = num_attention_heads * head_dim
+@@ -776,27 +780,36 @@ def QWEN3_5_HF_WEIGHTS_TO_SHAPE(config):
+           }
+       )
+
+-    # --- MLP Logic (MoE + Shared) ---
+-    mapping.update(
+-        {
+-            # Router
+-            f"{layer_prefix}.mlp.gate.weight": [num_experts, hidden_size],
+-            # Shared Experts (SwiGLU - Separate Weights)
+-            f"{layer_prefix}.mlp.shared_expert.gate_proj.weight": [shared_expert_intermediate_size, hidden_size],
+-            f"{layer_prefix}.mlp.shared_expert.up_proj.weight": [shared_expert_intermediate_size, hidden_size],
+-            f"{layer_prefix}.mlp.shared_expert.down_proj.weight": [hidden_size, shared_expert_intermediate_size],
+-            # Shared Expert Gate (learned scaling factor)
+-            f"{layer_prefix}.mlp.shared_expert_gate.weight": [1, hidden_size],
+-        }
+-    )
++    if is_dense:
++      mapping.update(
++          {
++              f"{layer_prefix}.mlp.gate_proj.weight": [intermediate_size, hidden_size],
++              f"{layer_prefix}.mlp.up_proj.weight": [intermediate_size, hidden_size],
++              f"{layer_prefix}.mlp.down_proj.weight": [hidden_size, intermediate_size],
++          }
++      )
++    else:
++      # --- MLP Logic (MoE + Shared) ---
++      mapping.update(
++          {
++              # Router
++              f"{layer_prefix}.mlp.gate.weight": [num_experts, hidden_size],
++              # Shared Experts (SwiGLU - Separate Weights)
++              f"{layer_prefix}.mlp.shared_expert.gate_proj.weight": [shared_expert_intermediate_size, hidden_size],
++              f"{layer_prefix}.mlp.shared_expert.up_proj.weight": [shared_expert_intermediate_size, hidden_size],
++              f"{layer_prefix}.mlp.shared_expert.down_proj.weight": [hidden_size, shared_expert_intermediate_size],
++              # Shared Expert Gate (learned scaling factor)
++              f"{layer_prefix}.mlp.shared_expert_gate.weight": [1, hidden_size],
++          }
++      )
+
+-    # --- Vectorized & Fused Routed Experts (No loop, no .weight suffix) ---
+-    mapping.update(
+-        {
+-            f"{layer_prefix}.mlp.experts.gate_up_proj": [num_experts, 2 * moe_intermediate_size, hidden_size],
+-            f"{layer_prefix}.mlp.experts.down_proj": [num_experts, hidden_size, moe_intermediate_size],
+-        }
+-    )
++      # --- Vectorized & Fused Routed Experts (No loop, no .weight suffix) ---
++      mapping.update(
++          {
++              f"{layer_prefix}.mlp.experts.gate_up_proj": [num_experts, 2 * moe_intermediate_size, hidden_size],
++              f"{layer_prefix}.mlp.experts.down_proj": [num_experts, hidden_size, moe_intermediate_size],
++          }
++      )
+
+   return mapping
+
+@@ -1306,6 +1319,7 @@ HF_SHAPE = {
+     "gpt-oss-120b": GPT_OSS_HF_WEIGHTS_TO_SHAPE,
+     "mixtral-8x7b": MIXTRAL_HF_WEIGHTS_TO_SHAPE,
+     "mixtral-8x22b": MIXTRAL_HF_WEIGHTS_TO_SHAPE,
++    "qwen3.5-9b": QWEN3_5_HF_WEIGHTS_TO_SHAPE,
+     "qwen3.5-35b-a3b": QWEN3_5_HF_WEIGHTS_TO_SHAPE,
+     "qwen3.5-35b-a3b-fp8": QWEN3_5_HF_WEIGHTS_TO_SHAPE,
+     "qwen3.5-35b-fp8": QWEN3_5_HF_WEIGHTS_TO_SHAPE,
+diff --git a/src/maxtext/checkpoint_conversion/utils/param_mapping.py b/src/maxtext/checkpoint_conversion/utils/param_mapping.py
+index 2a08578fe..cea1cec10 100644
+--- a/src/maxtext/checkpoint_conversion/utils/param_mapping.py
++++ b/src/maxtext/checkpoint_conversion/utils/param_mapping.py
+@@ -855,6 +855,12 @@ def QWEN_MAXTEXT_TO_HF_PARAM_HOOK_FN(config, maxtext_config, scan_layers=False,
+   return mapping
+
+
++def _qwen35_is_dense(config) -> bool:
++  """True for dense Qwen3.5 text models such as Ornith-1.5-9B (no MoE experts)."""
++  text = config.get("text_config", config) if isinstance(config, dict) else config
++  return not text.get("num_experts")
++
++
+ def QWEN3_5_MAXTEXT_TO_HF_PARAM_MAPPING(config, maxtext_config, scan_layers=False):
+   """
+   Returns:
+@@ -989,27 +995,42 @@ def QWEN3_5_MAXTEXT_TO_HF_PARAM_MAPPING(config, maxtext_config, scan_layers=Fals
+               }
+           )
+
+-      # 3. Handle MLP: Gates and Shared Experts
+-      mapping.update(  # pyrefly: ignore[no-matching-overload]
+-          {
+-              f"{prefix}-mlp-routed_experts-gate-kernel": [
+-                  f"model.language_model.layers.{i}.mlp.gate.weight" for i in hf_indices
+-              ],
+-              f"{prefix}-mlp-shared_expert-wi_0-kernel": [
+-                  f"model.language_model.layers.{i}.mlp.shared_expert.gate_proj.weight" for i in hf_indices
+-              ],
+-              f"{prefix}-mlp-shared_expert-wi_1-kernel": [
+-                  f"model.language_model.layers.{i}.mlp.shared_expert.up_proj.weight" for i in hf_indices
+-              ],
+-              f"{prefix}-mlp-shared_expert-wo-kernel": [
+-                  f"model.language_model.layers.{i}.mlp.shared_expert.down_proj.weight" for i in hf_indices
+-              ],
+-              f"{prefix}-mlp-shared_expert_gate-kernel": [
+-                  f"model.language_model.layers.{i}.mlp.shared_expert_gate.weight" for i in hf_indices
+-              ],
+-          }
+-      )
+-      if is_quantized:
++      # 3. Handle MLP. Dense Qwen3.5 uses gate/up/down. MoE uses a router plus experts.
++      if _qwen35_is_dense(config):
++        mapping.update(  # pyrefly: ignore[no-matching-overload]
++            {
++                f"{prefix}-mlp-wi_0-kernel": [
++                    f"model.language_model.layers.{i}.mlp.gate_proj.weight" for i in hf_indices
++                ],
++                f"{prefix}-mlp-wi_1-kernel": [
++                    f"model.language_model.layers.{i}.mlp.up_proj.weight" for i in hf_indices
++                ],
++                f"{prefix}-mlp-wo-kernel": [
++                    f"model.language_model.layers.{i}.mlp.down_proj.weight" for i in hf_indices
++                ],
++            }
++        )
++      else:
++        mapping.update(  # pyrefly: ignore[no-matching-overload]
++            {
++                f"{prefix}-mlp-routed_experts-gate-kernel": [
++                    f"model.language_model.layers.{i}.mlp.gate.weight" for i in hf_indices
++                ],
++                f"{prefix}-mlp-shared_expert-wi_0-kernel": [
++                    f"model.language_model.layers.{i}.mlp.shared_expert.gate_proj.weight" for i in hf_indices
++                ],
++                f"{prefix}-mlp-shared_expert-wi_1-kernel": [
++                    f"model.language_model.layers.{i}.mlp.shared_expert.up_proj.weight" for i in hf_indices
++                ],
++                f"{prefix}-mlp-shared_expert-wo-kernel": [
++                    f"model.language_model.layers.{i}.mlp.shared_expert.down_proj.weight" for i in hf_indices
++                ],
++                f"{prefix}-mlp-shared_expert_gate-kernel": [
++                    f"model.language_model.layers.{i}.mlp.shared_expert_gate.weight" for i in hf_indices
++                ],
++            }
++        )
++      if is_quantized and not _qwen35_is_dense(config):
+         mapping.update(
+             {
+                 f"{prefix}-mlp-shared_expert-wi_0-kernel_scale": [
+@@ -1025,7 +1046,9 @@ def QWEN3_5_MAXTEXT_TO_HF_PARAM_MAPPING(config, maxtext_config, scan_layers=Fals
+         )
+
+       # 4. Handle MoE Routed Experts
+-      if is_quantized:
++      if _qwen35_is_dense(config):
++        pass
++      elif is_quantized:
+         num_experts = config.get("text_config", config).get("num_experts", 256)
+         mapping.update(
+             {
+@@ -1142,19 +1165,28 @@ def QWEN3_5_MAXTEXT_TO_HF_PARAM_MAPPING(config, maxtext_config, scan_layers=Fals
+               }
+           )
+
+-      # MLP: Gates and Shared Experts
++      # MLP: dense gate/up/down, or MoE router plus shared expert.
+       hf_mlp = f"model.language_model.layers.{i}.mlp"
+
+-      mapping.update(
+-          {
+-              f"{prefix}-mlp-routed_experts-gate-kernel": (f"{hf_mlp}.gate.weight"),
+-              f"{prefix}-mlp-shared_expert-wi_0-kernel": (f"{hf_mlp}.shared_expert.gate_proj.weight"),
+-              f"{prefix}-mlp-shared_expert-wi_1-kernel": (f"{hf_mlp}.shared_expert.up_proj.weight"),
+-              f"{prefix}-mlp-shared_expert-wo-kernel": (f"{hf_mlp}.shared_expert.down_proj.weight"),
+-              f"{prefix}-mlp-shared_expert_gate-kernel": (f"{hf_mlp}.shared_expert_gate.weight"),
+-          }
+-      )
+-      if is_quantized:
++      if _qwen35_is_dense(config):
++        mapping.update(
++            {
++                f"{prefix}-mlp-wi_0-kernel": f"{hf_mlp}.gate_proj.weight",
++                f"{prefix}-mlp-wi_1-kernel": f"{hf_mlp}.up_proj.weight",
++                f"{prefix}-mlp-wo-kernel": f"{hf_mlp}.down_proj.weight",
++            }
++        )
++      else:
++        mapping.update(
++            {
++                f"{prefix}-mlp-routed_experts-gate-kernel": (f"{hf_mlp}.gate.weight"),
++                f"{prefix}-mlp-shared_expert-wi_0-kernel": (f"{hf_mlp}.shared_expert.gate_proj.weight"),
++                f"{prefix}-mlp-shared_expert-wi_1-kernel": (f"{hf_mlp}.shared_expert.up_proj.weight"),
++                f"{prefix}-mlp-shared_expert-wo-kernel": (f"{hf_mlp}.shared_expert.down_proj.weight"),
++                f"{prefix}-mlp-shared_expert_gate-kernel": (f"{hf_mlp}.shared_expert_gate.weight"),
++            }
++        )
++      if is_quantized and not _qwen35_is_dense(config):
+         mapping.update(
+             {
+                 f"{prefix}-mlp-shared_expert-wi_0-kernel_scale": (f"{hf_mlp}.shared_expert.gate_proj.weight_scale_inv"),
+@@ -1164,7 +1196,9 @@ def QWEN3_5_MAXTEXT_TO_HF_PARAM_MAPPING(config, maxtext_config, scan_layers=Fals
+         )
+
+       # MoE Routed Experts
+-      if is_quantized:
++      if _qwen35_is_dense(config):
++        pass
++      elif is_quantized:
+         num_experts = config.get("text_config", config).get("num_experts", 256)
+         mapping.update(
+             {
+@@ -1467,12 +1501,17 @@ def QWEN3_5_MAXTEXT_TO_HF_PARAM_HOOK_FN(config, maxtext_config, scan_layers=Fals
+         hooks[f"{prefix}-attention-out_proj-kernel_scale"] = transpose
+
+     mlp_prefix = f"{prefix}-mlp"
+-    hooks[f"{mlp_prefix}-routed_experts-gate-kernel"] = transpose
+-    hooks[f"{mlp_prefix}-shared_expert-wi_0-kernel"] = transpose
+-    hooks[f"{mlp_prefix}-shared_expert-wi_1-kernel"] = transpose
+-    hooks[f"{mlp_prefix}-shared_expert-wo-kernel"] = transpose
+-    hooks[f"{mlp_prefix}-shared_expert_gate-kernel"] = transpose
+-    if is_quantized:
++    if _qwen35_is_dense(config):
++      hooks[f"{mlp_prefix}-wi_0-kernel"] = transpose
++      hooks[f"{mlp_prefix}-wi_1-kernel"] = transpose
++      hooks[f"{mlp_prefix}-wo-kernel"] = transpose
++    else:
++      hooks[f"{mlp_prefix}-routed_experts-gate-kernel"] = transpose
++      hooks[f"{mlp_prefix}-shared_expert-wi_0-kernel"] = transpose
++      hooks[f"{mlp_prefix}-shared_expert-wi_1-kernel"] = transpose
++      hooks[f"{mlp_prefix}-shared_expert-wo-kernel"] = transpose
++      hooks[f"{mlp_prefix}-shared_expert_gate-kernel"] = transpose
++    if is_quantized and not _qwen35_is_dense(config):
+       hooks[f"{mlp_prefix}-shared_expert-wi_0-kernel_scale"] = transpose
+       hooks[f"{mlp_prefix}-shared_expert-wi_1-kernel_scale"] = transpose
+       hooks[f"{mlp_prefix}-shared_expert-wo-kernel_scale"] = transpose
+@@ -1482,7 +1521,7 @@ def QWEN3_5_MAXTEXT_TO_HF_PARAM_HOOK_FN(config, maxtext_config, scan_layers=Fals
+       hooks[f"{mlp_prefix}-routed_experts-wi_1_scale"] = transpose
+       hooks[f"{mlp_prefix}-routed_experts-wo"] = transpose
+       hooks[f"{mlp_prefix}-routed_experts-wo_scale"] = transpose
+-    else:
++    elif not _qwen35_is_dense(config):
+       # pyrefly: ignore[unsupported-operation]
+       hooks[(f"{mlp_prefix}-routed_experts-wi_0", f"{mlp_prefix}-routed_experts-wi_1")] = (
+           process_wi_0_wi_1  # pyrefly: ignore[unsupported-operation]
+@@ -4462,6 +4501,7 @@ PARAM_MAPPING = {
+     "gpt-oss-120b": GPT_OSS_MAXTEXT_TO_HF_PARAM_MAPPING,
+     "qwen3-omni-30b-a3b": QWEN3_OMNI_MOE_MAXTEXT_TO_HF_PARAM_MAPPING,
+     "qwen3-next-80b-a3b": QWEN3_NEXT_MAXTEXT_TO_HF_PARAM_MAPPING,
++    "qwen3.5-9b": QWEN3_5_MAXTEXT_TO_HF_PARAM_MAPPING,
+     "qwen3.5-397b-a17b": QWEN3_5_MAXTEXT_TO_HF_PARAM_MAPPING,
+     "qwen3.5-397b-a17b-fp8": QWEN3_5_MAXTEXT_TO_HF_PARAM_MAPPING,
+     "qwen3.5-35b-a3b": QWEN3_5_MAXTEXT_TO_HF_PARAM_MAPPING,
+@@ -4521,6 +4561,7 @@ HOOK_FNS = {
+     "gpt-oss-20b": GPT_OSS_TO_HF_PARAM_HOOK_FN,
+     "gpt-oss-120b": GPT_OSS_TO_HF_PARAM_HOOK_FN,
+     "qwen3-omni-30b-a3b": QWEN3_OMNI_MOE_MAXTEXT_TO_HF_PARAM_HOOK_FN,
++    "qwen3.5-9b": QWEN3_5_MAXTEXT_TO_HF_PARAM_HOOK_FN,
+     "qwen3.5-397b-a17b": QWEN3_5_MAXTEXT_TO_HF_PARAM_HOOK_FN,
+     "qwen3.5-397b-a17b-fp8": QWEN3_5_MAXTEXT_TO_HF_PARAM_HOOK_FN,
+     "qwen3.5-35b-a3b": QWEN3_5_MAXTEXT_TO_HF_PARAM_HOOK_FN,
+diff --git a/src/maxtext/checkpoint_conversion/utils/utils.py b/src/maxtext/checkpoint_conversion/utils/utils.py
+index 4bd92fb8c..b7accdac8 100644
+--- a/src/maxtext/checkpoint_conversion/utils/utils.py
++++ b/src/maxtext/checkpoint_conversion/utils/utils.py
+@@ -1315,6 +1315,9 @@ def save_weights_to_checkpoint(
+     raise RuntimeError("Failed to create Orbax checkpoint manager.")
+
+   params = jax_weights if (isinstance(jax_weights, dict) and "params" in jax_weights) else {"params": jax_weights}
++  # Orbax v1 builds its own leaf registry and ignores the v0 LazyTensor handler
++  # registered in to_maxtext.py. Materialize before save so each leaf is an ndarray.
++  params = jax.tree.map(lambda leaf: np.asarray(leaf) if type(leaf).__name__ == "LazyTensor" else leaf, params)
+   state_new = train_state.TrainState(
+       step=step_number_to_save_new_ckpt, apply_fn=None, params=params, tx=None, opt_state={}  # type: ignore
+   )
+diff --git a/src/maxtext/configs/types.py b/src/maxtext/configs/types.py
+index 380d24f4a..518f0a694 100644
+--- a/src/maxtext/configs/types.py
++++ b/src/maxtext/configs/types.py
+@@ -295,6 +295,7 @@ ModelName = Literal[
+     "qwen3-next-80b-a3b",
+     "qwen3-omni-30b-a3b",
+     "qwen3-custom-30b-a3b",
++    "qwen3.5-9b",
+     "qwen3.5-35b-a3b",
+     "qwen3.5-35b-a3b-fp8",
+     "qwen3.5-35b-fp8",
+diff --git a/src/maxtext/kernels/attention/jax_flash_attention.py b/src/maxtext/kernels/attention/jax_flash_attention.py
+index aa05124b7..c4c815350 100644
+--- a/src/maxtext/kernels/attention/jax_flash_attention.py
++++ b/src/maxtext/kernels/attention/jax_flash_attention.py
+@@ -18,10 +18,26 @@ from typing import Any, Callable, Dict, Optional, Tuple, Union
+ import jax
+ from jax.experimental import layout
+ from jax.experimental.pallas.ops.tpu.splash_attention import splash_attention_mask as mask_lib
+-from jax.experimental.xla_metadata import must_fuse_call
+ import jax.numpy as jnp
+ from maxtext.kernels.attention import splash_attention_kernel
+
++
++def must_fuse_call(_name):
++  """Return the function unchanged.
++
++  ``jax.experimental.xla_metadata.must_fuse_call`` is a compiler hint, not a
++  numerical change. JAX 0.10 does not provide it. JAX 0.11.2 on this TPU
++  accepts the hint and then aborts at runtime: the TPU verifier finds the
++  marked max and the marked dot in different fusions. Training already calls
++  this kernel with ``fuse_logits=False`` wherever it needs gradients. Keeping
++  the hint off leaves the attention math intact and lets the kernel run.
++  """
++
++  def _wrap(fn):
++    return fn
++
++  return _wrap
++
+ DLL = layout.Layout
+ Layout = layout.Format
+
+diff --git a/src/maxtext/layers/attention_op.py b/src/maxtext/layers/attention_op.py
+index 1f896363b..50ae12fa2 100644
+--- a/src/maxtext/layers/attention_op.py
++++ b/src/maxtext/layers/attention_op.py
+@@ -77,8 +77,15 @@ from maxtext.utils.sharding import get_logical_axis_rules, logical_to_mesh_axes,
+ import numpy as np
+ from tokamax._src.ops.attention import base as tokamax_attention_base
+ from tokamax._src.ops.attention import pallas_triton as tokamax_pallas_triton
+-from tokamax._src.ops.experimental.tpu.splash_attention import splash_attention_kernel as tokamax_splash_kernel
+-from tokamax._src.ops.experimental.tpu.splash_attention import splash_attention_mask as tokamax_splash_mask
++try:
++  # Older tokamax checkouts keep splash under experimental.tpu.
++  from tokamax._src.ops.experimental.tpu.splash_attention import splash_attention_kernel as tokamax_splash_kernel
++  from tokamax._src.ops.experimental.tpu.splash_attention import splash_attention_mask as tokamax_splash_mask
++except ModuleNotFoundError:
++  # Current tokamax ships splash at _src.ops.splash_attention. use_tokamax_splash
++  # stays false for Ornith SFT, so the make_splash_* entry points are not called.
++  from tokamax._src.ops.splash_attention import splash_attention_kernel as tokamax_splash_kernel
++  from tokamax._src.ops.splash_attention import splash_attention_mask as tokamax_splash_mask
+ # pylint: disable=line-too-long, g-doc-args, g-doc-return-or-yield, bad-continuation, g-inconsistent-quotes
+ # pytype: disable=attribute-error
+
+diff --git a/src/maxtext/models/qwen3_5.py b/src/maxtext/models/qwen3_5.py
+index d86bfb89f..49ca61d77 100644
+--- a/src/maxtext/models/qwen3_5.py
++++ b/src/maxtext/models/qwen3_5.py
+@@ -25,6 +25,7 @@ from jax.sharding import Mesh
+ from maxtext.common.common_types import Array, Config, ShardMode, get_weight_dtype
+ from maxtext.layers import initializers as max_initializers
+ from maxtext.layers import nnx_wrappers
++from maxtext.layers.linears import MlpBlock
+ from maxtext.layers.normalizations import Qwen3NextRMSNorm
+ from maxtext.layers.quantizations import AqtQuantization as Quant
+ from maxtext.models.qwen3 import (
+@@ -218,8 +219,26 @@ class Qwen3_5DecoderLayer(nnx.Module):
+         rngs=rngs,
+     )
+
+-    # Instantiate our `Qwen3_5SparseMoEBlock`.
+-    self.mlp = Qwen3_5SparseMoEBlock(config=cfg, mesh=self.mesh, quant=self.quant, rngs=rngs)
++    # Dense Qwen3.5 (Ornith-1.5-9B) has a SwiGLU MLP. num_experts > 1 keeps the MoE block.
++    self.dense_mlp = cfg.num_experts <= 1
++    if self.dense_mlp:
++      self.mlp = MlpBlock(
++          config=cfg,
++          mesh=self.mesh,
++          in_features=cfg.emb_dim,
++          intermediate_dim=cfg.mlp_dim,
++          activations=cfg.mlp_activations,
++          intermediate_dropout_rate=cfg.dropout_rate,
++          dtype=cfg.dtype,
++          weight_dtype=get_weight_dtype(cfg, "mlp"),
++          use_bias=False,
++          use_pre_norm=False,
++          quant=self.quant,
++          model_mode=model_mode,
++          rngs=rngs,
++      )
++    else:
++      self.mlp = Qwen3_5SparseMoEBlock(config=cfg, mesh=self.mesh, quant=self.quant, rngs=rngs)
+
+   def __call__(
+       self,
+@@ -281,14 +300,22 @@ class Qwen3_5DecoderLayer(nnx.Module):
+     hidden_states = self.post_attention_layernorm(hidden_states, out_sharding=self.out_sharding)
+     hidden_states = self._maybe_shard_with_logical(hidden_states, self.activation_axis_names)
+
+-    # Instantiate and call our `Qwen3_5SparseMoEBlock`.
+-    mlp_output, load_balance_loss = self.mlp(
+-        hidden_states,
+-        deterministic=deterministic,
+-        forced_routed_experts=forced_routed_experts,
+-        intermediate_sharding=self.mlp_intermediate_sharding,
+-        out_sharding=self.out_sharding,
+-    )
++    if self.dense_mlp:
++      mlp_output = self.mlp(
++          hidden_states,
++          deterministic=deterministic,
++          intermediate_sharding=self.mlp_intermediate_sharding,
++          out_sharding=self.out_sharding,
++      )
++      load_balance_loss = None
++    else:
++      mlp_output, load_balance_loss = self.mlp(
++          hidden_states,
++          deterministic=deterministic,
++          forced_routed_experts=forced_routed_experts,
++          intermediate_sharding=self.mlp_intermediate_sharding,
++          out_sharding=self.out_sharding,
++      )
+
+     # We sow the load balancing loss so it can be collected and added to the total loss
+     # during training.
+diff --git a/src/maxtext/utils/globals.py b/src/maxtext/utils/globals.py
+index 3f726b8f8..4ed8213b4 100644
+--- a/src/maxtext/utils/globals.py
++++ b/src/maxtext/utils/globals.py
+@@ -83,6 +83,7 @@ HF_IDS = {
+     "gpt-oss-120b": "unsloth/gpt-oss-120b-BF16",
+     "qwen3-omni-30b-a3b": "Qwen/Qwen3-Omni-30B-A3B-Instruct",
+     "qwen3-next-80b-a3b": "Qwen/Qwen3-Next-80B-A3B-Instruct",
++    "qwen3.5-9b": "local/ornith-1.5-9b",
+     "qwen3.5-397b-a17b": "Qwen/Qwen3.5-397B-A17B",
+     "qwen3.5-397b-a17b-fp8": "Qwen/Qwen3.5-397B-A17B-FP8",
+     "qwen3.5-35b-a3b": "Qwen/Qwen3.5-35B-A3B",
+diff --git a/src/maxtext/configs/models/qwen3.5-9b.yml b/src/maxtext/configs/models/qwen3.5-9b.yml
+new file mode 100644
+index 000000000..2e2dc1105
+--- /dev/null
++++ b/src/maxtext/configs/models/qwen3.5-9b.yml
+@@ -0,0 +1,40 @@
++# Dense Qwen3.5 text model matching Ornith-1.5-9B (hybrid linear + full attention).
++# Vision weights stay out of the train graph: use_multimodal remains false.
++
++decoder_block: "qwen3_5"
++
++base_emb_dim: 4096
++base_num_decoder_layers: 32
++base_num_query_heads: 16
++base_num_kv_heads: 4
++head_dim: 256
++base_mlp_dim: 12288
++vocab_size: 248320
++normalization_layer_epsilon: 1.0e-6
++
++# num_experts <= 1 selects the dense SwiGLU MLP inside Qwen3_5DecoderLayer.
++num_experts: 1
++shared_experts: 0
++num_experts_per_tok: 1
++
++inhomogeneous_layer_cycle_interval: 4
++gdn_conv_kernel_dim: 4
++gdn_key_head_dim: 128
++gdn_value_head_dim: 128
++gdn_num_key_heads: 16
++gdn_num_value_heads: 32
++gdn_chunk_size: 64
++
++rope_max_timescale: 10000000
++partial_rotary_factor: 0.25
++use_mrope: true
++mrope_section: [11, 11, 10]
++
++# Axis 0 so a forward pass does not moveaxis a second copy of the stack.
++# One 32GB chip cannot hold that copy next to the bf16 weights.
++param_scan_axis: 0
++
++enable_dropout: false
++logits_via_embedding: false
++mlp_activations: ["silu", "linear"]
++tokenizer_type: "huggingface"

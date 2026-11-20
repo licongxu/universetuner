@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -z "${VIRTUAL_ENV:-}" ]]; then
+  echo "Activate tpu_rl first: source ~/envs/tpu_rl/bin/activate" >&2
+  exit 2
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PYTHONPATH="${root}/src${PYTHONPATH:+:${PYTHONPATH}}"
+exec python -m universetuner.qft "$@"
