@@ -59,6 +59,8 @@ def test_qft_multi_chip_config(method, tmp_path):
     assert config["vllm_hf_overrides"]["architectures"] == ["MaxTextForCausalLM"]
     assert not config["num_test_batches"]
     assert "lora" not in config
+    assert not config["load_checkpoint_only_once"]
+    assert config["rl"]["grpo_beta"] == (0.04 if method == "grpo" else 0.0)
     assert bool(config["reward_functions"]) == (method == "grpo")
 
 

@@ -156,7 +156,7 @@ def parser() -> argparse.ArgumentParser:
         train.add_argument("--optimizer", choices=("auto", "adamw", "sgd"), default="auto")
         if method == "grpo":
             train.add_argument("--generations", type=positive, default=4)
-            train.add_argument("--kl", type=float, default=0.04)
+            train.add_argument("--kl", type=float, help="default: 0 on one chip, 0.04 on multiple chips")
         else:
             train.add_argument("--objective", choices=("jsd", "sampled"), default="sampled")
 

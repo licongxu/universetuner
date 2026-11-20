@@ -88,7 +88,9 @@ The default sampled-token objective uses less memory. Set `--objective jsd`
 for full-vocabulary Jensen–Shannon divergence, with a shorter context or
 smaller batch if needed. OPSD filters out prompts whose student or teacher
 context exceeds `--max-prompt`. Both methods save full actor weights.
-The one-chip default optimizer is SGD. The multi-chip default is AdamW.
+The one-chip default optimizer is SGD and GRPO uses no KL reference by default.
+Multi-chip training defaults to AdamW and GRPO uses a separately restored frozen
+reference with KL weight 0.04. OPSD uses the current actor for its teacher pass.
 
 `--dry-run --chips 4` prints the resolved configuration without using a TPU.
 Two and four chips can use a single tensor-parallel group. For eight chips,

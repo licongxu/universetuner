@@ -20,10 +20,14 @@ def make_config(args, chips: int, train_file: Path) -> dict:
         raise ValueError(f"Prompt batch size must be divisible by the {replicas} rollout replicas")
     if args.max_prompt % 64 or args.max_completion % 64:
         raise ValueError("Prompt and completion limits must be multiples of 64")
-    hbm_fraction = args.rollout_hbm if args.rollout_hbm is not None else (0.55 if chips == 1 else 0.35)
+    default_hbm = {1: 0.55, 2: 0.48}.get(chips, 0.35)
+    hbm_fraction = args.rollout_hbm if args.rollout_hbm is not None else default_hbm
+    kl = 0.0
+    if args.method == "grpo":
+        kl = args.kl if args.kl is not None else (0.0 if chips == 1 else 0.04)
     if not 0 < hbm_fraction < 1:
         raise ValueError("Rollout HBM fraction must be between zero and one")
-    if args.method == "grpo" and (args.generations < 2 or args.kl < 0):
+    if args.method == "grpo" and (args.generations < 2 or kl < 0):
         raise ValueError("GRPO requires at least two generations and a nonnegative KL weight")
 
     engine = {
@@ -85,7 +89,7 @@ def make_config(args, chips: int, train_file: Path) -> dict:
         "checkpoint_period": args.save_every,
         "checkpoint_storage_use_ocdbt": True,
         "checkpoint_storage_use_zarr3": True,
-        "load_checkpoint_only_once": True,
+        "load_checkpoint_only_once": False,
         "dataset_name": "local",
         "hf_train_files": str(train_file),
         "train_split": "train",
@@ -96,7 +100,7 @@ def make_config(args, chips: int, train_file: Path) -> dict:
         "rl": {
             "num_generations": args.generations if args.method == "grpo" else 2,
             "num_iterations": 1,
-            "grpo_beta": args.kl if args.method == "grpo" else 0.0,
+            "grpo_beta": kl,
             "use_agentic_rollout": False,
             "loss_algo": "grpo",
         },
@@ -145,6 +149,7 @@ def run_training(args) -> None:
     import optax
     import pathwaysutils
     from maxtext.trainers.post_train.rl import train_rl
+    from maxtext.utils import model_creation_utils, maxtext_utils
     from transformers import AutoTokenizer
     from tunix.rl.rollout.base_rollout import RolloutConfig
 
@@ -181,6 +186,18 @@ def run_training(args) -> None:
     kept, total = eligible_rows(args, tokenizer, train_file)
     print(f"Using {kept}/{total} training problems within the prompt budget", flush=True)
     cfg_path.write_text(yaml.safe_dump(config, sort_keys=False))
+
+    if config["rl"]["grpo_beta"] == 0.0:
+        def create_actor(trainer, sampler, trainer_devices, sampler_devices, tokenizer_pad_id=None):
+            actor, actor_mesh = model_creation_utils.from_pretrained(
+                trainer, devices=trainer_devices, wrap_with_tunix_adapter=True,
+                tokenizer_pad_id=tokenizer_pad_id,
+            )
+            rollout_devices = maxtext_utils.create_device_mesh(sampler, sampler_devices)
+            rollout_mesh = jax.sharding.Mesh(rollout_devices, sampler.mesh_axes)
+            return None, actor_mesh, actor, actor_mesh, rollout_mesh
+
+        model_creation_utils.create_models_and_meshes = create_actor
 
     if args.optimizer == "sgd" or (args.optimizer == "auto" and chips == 1):
         train_rl.utils_rl.get_optimizer = lambda cfg: optax.chain(
