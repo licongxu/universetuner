@@ -203,5 +203,8 @@ def run_training(args) -> None:
         train_rl.utils_rl.get_optimizer = lambda cfg: optax.chain(
             optax.clip_by_global_norm(1.0), optax.sgd(cfg.learning_rate),
         )
+    from universetuner.qft.rollout import install_qwen_sync
+
+    install_qwen_sync()
     logging.set_verbosity(logging.INFO)
     train_rl.main(["qft", str(cfg_path)])

@@ -81,7 +81,9 @@ inside the worker. Adjust verifier parallelism with `QFT_VERIFIER_WORKERS`.
   --batch-size 1 --objective sampled --steps 100
 ```
 
-Each GRPO group comes from one policy version. OPSD generates from the
+Each GRPO group comes from one policy version. The launcher unrolls and
+checks coverage of the scanned Qwen layers before syncing actor weights to
+the unscanned vLLM rollout model. OPSD generates from the
 question-only student, scores the same tokens with a reference-conditioned
 teacher, and updates the student while stopping gradients through the teacher.
 The default sampled-token objective uses less memory. Set `--objective jsd`
