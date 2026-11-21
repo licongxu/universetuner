@@ -505,6 +505,29 @@ def training_loop(args, archive, train, val, tokenizer, rollout, sampling, base,
                     best = record["mean"]
                     archive.upload(archive.write_json("best.json", record))
             sync()
+            if args.eval_every > 0 and step > 0 and step % args.eval_every == 0:
+                prior_val = source.parent.parent / f"validation-{step:05d}.json"
+                if not prior_val.is_file():
+                    q_batch = max(1, concurrency // args.eval_generations)
+                    means = []
+                    for start in range(0, len(val), q_batch):
+                        chunk = val[start:start + q_batch]
+                        evaluation = sample(chunk, args.eval_generations, f"val-{start:02d}", step)
+                        for q_idx in range(len(chunk)):
+                            q_scores = [s[3] for s in evaluation[q_idx * args.eval_generations:(q_idx + 1) * args.eval_generations]]
+                            means.append(float(np.mean(q_scores)))
+                    score = float(np.mean(means))
+                    log(f"mean_at_{args.eval_generations}", score, "validation", step)
+                    archive.upload(archive.write_json(f"validation-{step:05d}.json", {
+                        "step": step, "attempts_per_question": args.eval_generations, "mean": score,
+                        "question_means": {row["key"]: mean for row, mean in zip(val, means, strict=True)},
+                    }))
+                    writer.flush()
+                    archive.publish()
+                    if score > best:
+                        best = score
+                        archive.upload(archive.write_json("best.json", {"mean": best, "step": step,
+                                                                      "checkpoint": str(source)}))
         if args.profile_tpu:
             from universetuner.qft.tpu_profile import profile
 
