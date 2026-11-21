@@ -258,6 +258,28 @@ def run(args):
             execute(args, archive, cfg, lora, tokenizer, train, val)
 
 
+def _replicate_scalars(tree, mesh):
+    import jax
+
+    if mesh is None:
+        return tree
+    replicated = jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec())
+    return jax.tree.map(
+        lambda x: jax.device_put(x, replicated) if isinstance(x, jax.Array) and x.ndim == 0 else x,
+        tree,
+    )
+
+
+def _tree_mesh(tree):
+    import jax
+
+    for leaf in jax.tree.leaves(tree):
+        sharding = getattr(leaf, "sharding", None)
+        if isinstance(sharding, jax.sharding.NamedSharding):
+            return sharding.mesh
+    return None
+
+
 def execute(args, archive, cfg, lora, tokenizer, train, val):
     import jax
     import jax.numpy as jnp
@@ -284,7 +306,7 @@ def execute(args, archive, cfg, lora, tokenizer, train, val):
         "frozen": sum(x.size for x in jax.tree.leaves(base)),
         "adapters": {k: {n: list(x.shape) for n, x in p.items()} for k, p in factors.items()}}))
     opt = optax.adamw(args.learning_rate, weight_decay=0.)
-    state = opt.init(factors)
+    state = _replicate_scalars(opt.init(factors), mesh)
     install_qwen_sync()
     sampling = RolloutConfig(
         max_prompt_length=args.max_prompt, max_tokens_to_generate=args.max_completion,
@@ -439,6 +461,7 @@ def training_loop(args, archive, train, val, tokenizer, rollout, sampling, base,
             source = resume_checkpoint(args.resume_from)
             restored = checkpointer.restore(source, snapshot())
             step, factors, state, best = (restored[k] for k in ("step", "adapters", "optimizer", "best_mean"))
+            state = _replicate_scalars(state, _tree_mesh(factors))
             step, best = int(step), float(best)
             if step >= args.steps:
                 raise ValueError("--steps is an absolute target and must exceed the restored step")
