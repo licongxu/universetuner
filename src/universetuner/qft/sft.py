@@ -44,9 +44,74 @@ def resolve_sft_config(config: dict, args) -> dict:
     return resolved
 
 
+def resolve_sft_resume(path: str) -> tuple[str, int | None]:
+    """Resolve an SFT run prefix, checkpoints dir, or step dir into (root_directory, step)."""
+    cleaned = path.rstrip("/")
+    if not cleaned:
+        raise ValueError("Expected a non-empty --resume-from path")
+    tail = cleaned.rsplit("/", 1)[-1]
+    if tail.isdigit():
+        parent, _, _ = cleaned.rpartition("/")
+        if not parent:
+            raise ValueError(f"Expected a checkpoints parent directory for step path: {path}")
+        return parent, int(tail)
+    if tail == "checkpoints":
+        return cleaned, None
+    return f"{cleaned}/checkpoints", None
+
+
+def restore_sft_trainer(
+    trainer,
+    resume_root: str,
+    resume_step: int | None = None,
+    *,
+    checkpoint_manager_cls=None,
+) -> int:
+    """Restore SFT model/optimizer/step state from an Orbax/Tunix checkpoint and fast-forward data."""
+    if checkpoint_manager_cls is None:
+        from tunix.sft import checkpoint_manager as tunix_checkpoint_manager
+
+        checkpoint_manager_cls = tunix_checkpoint_manager.CheckpointManager
+
+    manager = checkpoint_manager_cls(root_directory=resume_root)
+    try:
+        restored_step, custom_metadata = manager.maybe_restore(
+            trainer.model,
+            trainer.optimizer,
+            step=resume_step,
+            restore_only_lora_params=getattr(trainer, "_lora_enabled", False),
+        )
+    finally:
+        manager.close()
+
+    if not restored_step or restored_step <= 0:
+        raise ValueError(f"No finalized SFT checkpoint found at {resume_root}")
+
+    grad_accum = trainer.config.get_with_default("gradient_accumulation_steps", 1)
+    trainer._train_steps = int(restored_step)
+    trainer._restored_custom_metadata = custom_metadata
+    trainer._iter_steps = int(restored_step) * int(grad_accum)
+
+    data_hooks = getattr(trainer, "data_hooks", None)
+    train_iter = getattr(data_hooks, "train_data_iterator", None) if data_hooks is not None else None
+    if train_iter is not None and trainer._iter_steps > 0:
+        for skipped in range(trainer._iter_steps):
+            try:
+                next(train_iter)
+            except StopIteration as error:
+                raise ValueError(
+                    f"Training data iterator exhausted while fast-forwarding {trainer._iter_steps} "
+                    f"micro-batches (stopped at {skipped}; increase num_epoch or check dataset)"
+                ) from error
+
+    return int(restored_step)
+
+
 def run_sft(args):
     from absl import logging
+    from etils import epath
     from flax import nnx
+    from flax.core.spmd import logical_axis_rules
     import jax
     from jax.interpreters import pxla
     from maxtext.common import metric_logger
@@ -57,6 +122,13 @@ def run_sft(args):
     cloud = None if args.local_only else args.archive.rstrip("/")
     if cloud:
         bucket_path(cloud)
+    resume_from = getattr(args, "resume_from", None)
+    resume_target = None
+    if resume_from:
+        resume_root, resume_step = resolve_sft_resume(resume_from)
+        if not epath.Path(resume_root).exists():
+            raise ValueError(f"SFT resume checkpoint directory does not exist: {resume_root}")
+        resume_target = (resume_root, resume_step)
     config = yaml.safe_load(args.config.read_text())
     if not isinstance(config, dict):
         raise ValueError("Expected a MaxText SFT YAML mapping")
@@ -75,6 +147,7 @@ def run_sft(args):
     recipe.write_text(yaml.safe_dump(config, sort_keys=False))
     original_metrics = metric_logger.MetricLogger.write_metrics
     original_train = train_sft.train
+    original_setup_trainer_state = train_sft.setup_trainer_state
     original_tunix_config = train_sft.get_tunix_config
     original_gdn_rule = qwen3.jax_chunk_gated_delta_rule
     original_block_call = qwen3_5.Qwen3_5ScannableBlock.__call__
@@ -106,6 +179,18 @@ def run_sft(args):
 
     def write_model_stats(logger, num_model_parameters):
         archive.upload(archive.write_json("model-stats.json", {"num_model_parameters": num_model_parameters}))
+
+    def setup_trainer_state_with_resume(mt_config, goodput_recorder=None):
+        trainer, mesh = original_setup_trainer_state(mt_config, goodput_recorder)
+        if resume_target is not None:
+            resume_root, resume_step = resume_target
+            with jax.set_mesh(mesh), logical_axis_rules(mt_config.logical_axis_rules):
+                restored_step = restore_sft_trainer(trainer, resume_root, resume_step)
+            logging.info(
+                "Resumed SFT trainer from %s (step=%d, iter_steps=%d)",
+                resume_root, restored_step, trainer.iter_steps,
+            )
+        return trainer, mesh
 
     def use_checkpoint_retention(resolved):
         training = original_tunix_config(resolved)
@@ -193,6 +278,7 @@ def run_sft(args):
         patch.object(metric_logger.MetricLogger, "write_metrics", write_metrics),
         patch.object(metric_logger.MetricLogger, "_write_local_run_record", write_model_stats, create=True),
         patch.object(train_sft, "train", use_local_records),
+        patch.object(train_sft, "setup_trainer_state", setup_trainer_state_with_resume),
         patch.object(train_sft, "get_tunix_config", use_checkpoint_retention),
         patch.object(train_sft.MaxTextPeftTrainer, "jit_train_and_eval_step", jit_train_and_eval_step),
         patch.object(qwen3, "jax_chunk_gated_delta_rule", checkpointed_gdn_rule),

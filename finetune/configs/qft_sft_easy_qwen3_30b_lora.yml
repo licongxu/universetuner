@@ -69,7 +69,7 @@ lora:
 
 enable_checkpointing: true
 save_checkpoint_on_start: false
-checkpoint_period: 100
+checkpoint_period: 50
 async_checkpointing: false
 enable_tensorboard: true
 log_config: false

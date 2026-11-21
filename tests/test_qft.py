@@ -192,3 +192,79 @@ def test_qft_sft_data_and_recipe_resolution(tmp_path, monkeypatch):
     assert resolved["learning_rate"] == 1.5e-4
     assert resolved["lora"]["lora_rank"] == 16
     assert resolved["lora"]["lora_alpha"] == 32.0
+    assert raw["checkpoint_period"] == 50
+    assert args.save_every == 50
+
+
+def test_qft_sft_resume_resolution_and_restore(tmp_path):
+    from types import SimpleNamespace
+
+    from universetuner.qft.sft import resolve_sft_resume, restore_sft_trainer
+
+    recipe_path = tmp_path / "sft.yml"
+    recipe_path.write_text("steps: 500\n")
+    args = parser().parse_args([
+        "sft", "--config", str(recipe_path), "--name", "sft-resumed",
+        "--resume-from", "gs://bucket/qft/sft-run-001",
+    ])
+    assert args.save_every == 50
+    assert args.resume_from == "gs://bucket/qft/sft-run-001"
+
+    assert resolve_sft_resume("gs://bucket/qft/sft-run-001/") == ("gs://bucket/qft/sft-run-001/checkpoints", None)
+    assert resolve_sft_resume("gs://bucket/qft/sft-run-001/checkpoints") == ("gs://bucket/qft/sft-run-001/checkpoints", None)
+    assert resolve_sft_resume("gs://bucket/qft/sft-run-001/checkpoints/150/") == ("gs://bucket/qft/sft-run-001/checkpoints", 150)
+    with pytest.raises(ValueError, match="non-empty"):
+        resolve_sft_resume("")
+
+    calls = {}
+
+    class FakeCheckpointManager:
+        def __init__(self, root_directory):
+            calls["root_directory"] = root_directory
+            calls["closed"] = False
+
+        def maybe_restore(self, model, optimizer, *, step=None, restore_only_lora_params=False):
+            calls["restore"] = (model, optimizer, step, restore_only_lora_params)
+            return 150, {"restored": True}
+
+        def close(self):
+            calls["closed"] = True
+
+    batches = iter(range(2000))
+    trainer = SimpleNamespace(
+        model="fake-model",
+        optimizer="fake-opt",
+        _lora_enabled=True,
+        _train_steps=0,
+        _iter_steps=0,
+        _restored_custom_metadata={},
+        config=SimpleNamespace(get_with_default=lambda key, default: 8 if key == "gradient_accumulation_steps" else default),
+        data_hooks=SimpleNamespace(train_data_iterator=batches),
+    )
+
+    step = restore_sft_trainer(
+        trainer,
+        "gs://bucket/qft/sft-run-001/checkpoints",
+        150,
+        checkpoint_manager_cls=FakeCheckpointManager,
+    )
+    assert step == 150
+    assert calls["root_directory"] == "gs://bucket/qft/sft-run-001/checkpoints"
+    assert calls["restore"] == ("fake-model", "fake-opt", 150, True)
+    assert calls["closed"] is True
+    assert trainer._train_steps == 150
+    assert trainer._iter_steps == 1200
+    assert trainer._restored_custom_metadata == {"restored": True}
+    assert next(batches) == 1200
+
+    class EmptyCheckpointManager(FakeCheckpointManager):
+        def maybe_restore(self, model, optimizer, *, step=None, restore_only_lora_params=False):
+            return 0, {}
+
+    with pytest.raises(ValueError, match="No finalized SFT checkpoint"):
+        restore_sft_trainer(
+            trainer,
+            "gs://bucket/qft/empty/checkpoints",
+            None,
+            checkpoint_manager_cls=EmptyCheckpointManager,
+        )

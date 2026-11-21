@@ -169,11 +169,13 @@ def parser() -> argparse.ArgumentParser:
     sft.add_argument("--archive", default=os.environ.get("QFT_ARCHIVE", DEFAULT_ARCHIVE))
     sft.add_argument("--local-only", action="store_true")
     sft.add_argument("--no-checkpoints", action="store_true", help="skip checkpoints for smoke tests")
-    sft.add_argument("--save-every", type=positive, default=100)
+    sft.add_argument("--save-every", type=positive, default=50)
     sft.add_argument("--steps", type=positive)
     sft.add_argument("--learning-rate", type=float)
     sft.add_argument("--grad-accum", type=positive)
     sft.add_argument("--eval-every", type=int)
+    sft.add_argument("--resume-from", type=checkpoint_path,
+                     help="a finalized SFT step, checkpoints dir, or run prefix to resume from")
 
     inference = commands.add_parser("serve", help="serve a text model with TPU tensor parallelism")
     inference.add_argument("--model", type=absolute, required=True)
