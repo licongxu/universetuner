@@ -181,3 +181,59 @@ def test_replay_rollouts_recovers_step_and_resamples_next(tmp_path, monkeypatch)
             training_loop(bad_args, RunArchive(tmp_path / bad_args.name, None, {}), train, val,
                           SimpleNamespace(eos_token_id=5), Rollout(), None, base, (), factors,
                           opt.init(factors), opt, jax.value_and_grad(objective, has_aux=True), 2.)
+
+
+def test_flexible_tp_dp_and_ppo_options():
+    for tp, expected_dp in ((1, 4), (2, 2), (4, 1)):
+        args = parser().parse_args([
+            "grpo-easy", "--name", "opt", "--tp", str(tp),
+            "--batch-size", "8", "--generations", "8",
+            "--ppo-epochs", "2", "--mini-batches", "2", "--grad-clip", "1.0",
+        ])
+        cfg, _ = recipe(args)
+        assert cfg["rollout_tensor_parallelism"] == tp
+        assert cfg["rollout_data_parallelism"] == expected_dp
+        assert cfg["enable_dp_attention"] is (expected_dp > 1)
+
+
+def test_multi_epoch_minibatch_ppo_updates(tmp_path, monkeypatch):
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+    from flax import nnx
+    import optax
+    from universetuner.qft import reward
+
+    class Rollout:
+        def generate(self, _, sampling, *, prompt_token_ids):
+            n = len(prompt_token_ids)
+            texts = ["good" if i % 2 == 0 else "bad" for i in range(n)]
+            return SimpleNamespace(text=texts, tokens=[[3]] * n, logprobs=[[-1.]] * n)
+        def release_for_training(self, **kwargs):
+            pass
+        def restore_after_training(self):
+            pass
+        def update_params(self, weights):
+            pass
+
+    monkeypatch.setattr(reward, "qft_reward", lambda rows, text, verifier: [float(t == "good") for t in text])
+    def objective(f, base, other, tokens, mask, old, adv):
+        prediction = f["kernel"]["b"].sum() * tokens[1:].astype(jnp.float32) + old
+        return clipped_loss(prediction, old, adv, mask), (jnp.int32(0), jnp.float32(0))
+
+    opt = optax.chain(optax.clip_by_global_norm(1.0), optax.adamw(1e-5, weight_decay=0.))
+    factors = {"kernel": {"a": jnp.ones((1, 1, 1)), "b": jnp.zeros((1, 1, 1))}}
+    base = nnx.State({"kernel": nnx.Param(jnp.zeros((1, 1, 1)))})
+    train = [{"key": f"easy/t{i}", "ids": [1, 2], "verifier": "hidden"} for i in range(4)]
+    val = [{"key": "easy/v0", "ids": [8, 9], "verifier": "hidden"}]
+    args = parser().parse_args([
+        "grpo-easy", "--local-only", "--no-checkpoints", "--name", "ppo_mb",
+        "--steps", "1", "--batch-size", "2", "--generations", "4", "--eval-every", "0",
+        "--max-completion", "64", "--ppo-epochs", "2", "--mini-batches", "2", "--grad-clip", "1.0",
+    ])
+    directory = tmp_path / "ppo_mb"
+    archive = RunArchive(directory, None, {})
+    training_loop(args, archive, train, val, SimpleNamespace(eos_token_id=5), Rollout(),
+                  None, base, (), factors, opt.init(factors), opt,
+                  jax.value_and_grad(objective, has_aux=True), 2.)
+    metrics_text = (directory / "metrics.csv").read_text()
+    assert "1,train,grpo,optimizer_updates,4.0," in metrics_text

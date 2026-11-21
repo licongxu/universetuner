@@ -21,17 +21,20 @@ SFT = Path(__file__).resolve().parents[3] / "finetune/configs/qft_sft_easy_qwen3
 def recipe(args):
     from copy import copy
 
-    if (args.chips != 4 or args.tp != 4 or args.pathways or args.kl != 0 or args.optimizer != "adamw"
+    if (args.chips != 4 or args.tp not in (1, 2, 4) or args.chips % args.tp != 0
+            or args.pathways or args.kl != 0 or args.optimizer != "adamw"
             or args.eval_every < 0 or args.batch_size > 1026 or args.seed < 0
+            or getattr(args, "ppo_epochs", 1) < 1 or getattr(args, "mini_batches", 1) < 1
+            or getattr(args, "grad_clip", 0.0) < 0
             or (args.hours is not None and (args.hours <= 0 or args.no_checkpoints))):
-        raise ValueError("Easy GRPO requires one v6e-4 host, TP=4, AdamW, KL=0 and valid budgets")
+        raise ValueError("Easy GRPO requires one v6e-4 host, TP in (1, 2, 4), AdamW, KL=0 and valid budgets")
     # The trainer pads the concatenated sequence for GDN. Sampling retains the
     # exact (potentially unaligned) response limit specified by the experiment.
     aligned = copy(args)
     aligned.method = "grpo"
     aligned.max_completion = math.ceil(args.max_completion / 64) * 64
     cfg = make_config(aligned, args.chips, args.data / "train.parquet")
-    cfg.update(attention="autoselected", max_target_length=cfg_width(args), max_num_seqs=args.rollout_concurrency,
+    cfg.update(attention="autoselected", max_target_length=cfg_width(args), max_num_seqs=max(1, math.ceil(args.rollout_concurrency / (args.chips // args.tp))),
                max_num_batched_tokens=max(2048, args.max_prompt))
     lora = yaml.safe_load(SFT.read_text())["lora"]
     return cfg, lora
@@ -305,16 +308,22 @@ def execute(args, archive, cfg, lora, tokenizer, train, val):
         "trainable": sum(x.size for x in jax.tree.leaves(factors)),
         "frozen": sum(x.size for x in jax.tree.leaves(base)),
         "adapters": {k: {n: list(x.shape) for n, x in p.items()} for k, p in factors.items()}}))
-    opt = optax.adamw(args.learning_rate, weight_decay=0.)
+    grad_clip = getattr(args, "grad_clip", 0.0)
+    if grad_clip > 0:
+        opt = optax.chain(optax.clip_by_global_norm(grad_clip), optax.adamw(args.learning_rate, weight_decay=0.))
+    else:
+        opt = optax.adamw(args.learning_rate, weight_decay=0.)
     state = _replicate_scalars(opt.init(factors), mesh)
     install_qwen_sync()
+    dp = args.chips // args.tp
     sampling = RolloutConfig(
         max_prompt_length=args.max_prompt, max_tokens_to_generate=args.max_completion,
         temperature=args.temperature, top_k=-1, top_p=1., return_logprobs=True,
         rollout_vllm_logprobs_mode="raw_logprobs", kv_cache_size=cfg["max_target_length"],
-        tensor_parallel_size=4, data_parallel_size=1, expert_parallel_size=1,
+        tensor_parallel_size=args.tp, data_parallel_size=dp, expert_parallel_size=1,
+        rollout_vllm_enable_dp_attention=(dp > 1),
         rollout_vllm_hbm_utilization=cfg["hbm_utilization_vllm"],
-        rollout_vllm_model_version=str(args.model), rollout_vllm_max_num_seqs=args.rollout_concurrency,
+        rollout_vllm_model_version=str(args.model), rollout_vllm_max_num_seqs=max(1, math.ceil(args.rollout_concurrency / dp)),
         rollout_vllm_max_num_batched_tokens=cfg["max_num_batched_tokens"],
         rollout_vllm_additional_config=cfg["vllm_additional_config"],
         rollout_vllm_kwargs={"dtype": "bfloat16", "enable_prefix_caching": False,
@@ -322,28 +331,52 @@ def execute(args, archive, cfg, lora, tokenizer, train, val):
     )
     rollout = maxtext_vllm_rollout.MaxTextVllmRollout(actor, tokenizer, mesh, sampling, trainer)
 
-    def objective(adapter, weights, other_state, tokens, mask, old, advantage):
+    def objective(adapter, weights, other_state, tokens, mask, old, advantage, row_weight=None):
         model = nnx.merge(graph, merged(weights, adapter, scale), other_state)
-        positions = jnp.arange(tokens.shape[0], dtype=jnp.int32)[None]
-        # Project sequence tiles through the native tied output head. At 20K
-        # tokens a single FP32 vocabulary logits matrix would be ~20 GB.
         decoder = model.base.decoder
         embedding = model.base.token_embedder
-        _, hidden, _ = decoder(embedding, tokens[None], positions,
+        if tokens.ndim == 1:
+            positions = jnp.arange(tokens.shape[0], dtype=jnp.int32)[None]
+            _, hidden, _ = decoder(embedding, tokens[None], positions,
+                                   decoder_segment_ids=jnp.ones_like(positions), deterministic=True)
+            labels = jnp.roll(tokens, -1)
+            tile = min(512, tokens.shape[0])
+            @jax.checkpoint
+            def token_scores(inputs):
+                h, ids = inputs
+                logits = decoder.apply_output_head(embedding, h[None], True, "train")[0].astype(jnp.float32)
+                chosen = jnp.take_along_axis(logits, ids[:, None], axis=-1)[:, 0]
+                return chosen - jax.nn.logsumexp(logits, -1)
+            logp = jax.lax.map(token_scores, (hidden.reshape(-1, tile, hidden.shape[-1]),
+                                              labels.reshape(-1, tile))).reshape(-1)[:-1]
+            ratio = jnp.exp(jnp.where(mask, logp - old, 0.))
+            outside_clip = ((ratio < 0.8) | (ratio > 1.28)) & mask
+            return clipped_loss(logp, old, advantage, mask), (outside_clip.sum(), jnp.where(mask, logp - old, 0.).sum())
+        bsz, width = tokens.shape
+        positions = jnp.broadcast_to(jnp.arange(width, dtype=jnp.int32)[None, :], (bsz, width))
+        _, hidden, _ = decoder(embedding, tokens, positions,
                                decoder_segment_ids=jnp.ones_like(positions), deterministic=True)
-        labels = jnp.roll(tokens, -1)
-        tile = min(512, tokens.shape[0])
+        hidden = hidden.reshape(bsz, width, -1)
+        labels = jnp.roll(tokens, -1, axis=1)
+        tile = min(512, width)
+        num_tiles = width // tile
+        h_tiles = jnp.swapaxes(hidden.reshape(bsz, num_tiles, tile, hidden.shape[-1]), 0, 1)
+        id_tiles = jnp.swapaxes(labels.reshape(bsz, num_tiles, tile), 0, 1)
         @jax.checkpoint
-        def token_scores(inputs):
+        def token_scores_batched(inputs):
             h, ids = inputs
-            logits = decoder.apply_output_head(embedding, h[None], True, "train")[0].astype(jnp.float32)
-            chosen = jnp.take_along_axis(logits, ids[:, None], axis=-1)[:, 0]
+            logits = decoder.apply_output_head(embedding, h, True, "train").astype(jnp.float32)
+            chosen = jnp.take_along_axis(logits, ids[..., None], axis=-1)[..., 0]
             return chosen - jax.nn.logsumexp(logits, -1)
-        logp = jax.lax.map(token_scores, (hidden.reshape(-1, tile, hidden.shape[-1]),
-                                          labels.reshape(-1, tile))).reshape(-1)[:-1]
-        ratio = jnp.exp(jnp.where(mask, logp - old, 0.))
-        outside_clip = ((ratio < 0.8) | (ratio > 1.28)) & mask
-        return clipped_loss(logp, old, advantage, mask), (outside_clip.sum(), jnp.where(mask, logp-old, 0.).sum())
+        logp = jnp.swapaxes(jax.lax.map(token_scores_batched, (h_tiles, id_tiles)), 0, 1).reshape(bsz, width)[:, :-1]
+        active_mask = mask & (row_weight[:, None] > 0)
+        ratio = jnp.exp(jnp.where(active_mask, logp - old, 0.))
+        outside_clip = ((ratio < 0.8) | (ratio > 1.28)) & active_mask
+        adv = advantage[:, None]
+        surrogate = jnp.minimum(ratio * adv, jnp.clip(ratio, 0.8, 1.28) * adv)
+        seq_loss = -jnp.where(mask, surrogate, 0.).sum(axis=1) / jnp.maximum(mask.sum(axis=1), 1)
+        total_loss = (seq_loss * row_weight).sum()
+        return total_loss, (outside_clip.sum(), jnp.where(active_mask, logp - old, 0.).sum())
 
     with mesh, logical_axis_rules(trainer.logical_axis_rules):
         training_loop(args, archive, train, val, tokenizer, rollout, sampling, base, other,
@@ -402,8 +435,8 @@ def training_loop(args, archive, train, val, tokenizer, rollout, sampling, base,
         return new_f, new_state, (optax.tree.norm(total), optax.tree.norm(updates), norms)
 
     @jax.jit
-    def accumulate(total, grad):
-        return jax.tree.map(lambda a, b: a + b / (args.batch_size * args.generations), total, grad)
+    def accumulate(total, grad, denom):
+        return jax.tree.map(lambda a, b: a + b / denom, total, grad)
 
     def log(name, value, split, index):
         metrics.log("grpo", name, value, split, index)
@@ -491,36 +524,111 @@ def training_loop(args, archive, train, val, tokenizer, rollout, sampling, base,
             rewards = summarize(samples, "train", step).reshape(args.batch_size, args.generations)
             advantage = (rewards - rewards.mean(axis=1, keepdims=True)) / (rewards.std(axis=1, keepdims=True) + 1e-6)
             rollout.release_for_training(free_weights=True, src_state=base)
-            total = jax.tree.map(jnp.zeros_like, factors)
             rollout_seconds = time.monotonic() - previous
-            loss_value = 0.
             clipped_tokens = scored_tokens = 0
             log_ratio_sum = 0.
             for row, group in zip(rows, rewards, strict=True):
                 log(f"reward_by_problem/{row['key']}", group.mean(), "train", step)
-            for sample_row, adv in zip(samples, advantage.ravel(), strict=True):
-                # Run the first real trajectory even for a zero-variance smoke group.
-                if adv == 0 and not (step == 1 and sample_row is samples[0]):
-                    continue
-                prompt, response, old, *_ = sample_row
-                size = len(prompt) + len(response)
-                width = min(2 ** (size - 1).bit_length(), cfg_width(args))
-                tokens = np.zeros(width, np.int32)
-                tokens[:size] = np.concatenate((prompt, response))
-                mask = np.zeros(width - 1, bool)
-                mask[len(prompt) - 1:size - 1] = True
-                logp = np.zeros(width - 1, np.float32)
-                logp[mask] = old
-                (loss, (clipped, log_ratio)), grad = gradient(factors, base, other, tokens, mask, logp, np.float32(adv))
-                clipped_tokens += int(clipped)
-                log_ratio_sum += float(log_ratio)
-                scored_tokens += len(response)
-                total = accumulate(total, grad)
-                loss_value += float(loss) / len(samples)
-            factors, state, diagnostics = apply(factors, state, total)
-            norm, update_norm, layer_norms = jax.device_get(diagnostics)
+            active = [
+                (sample_row, float(adv))
+                for sample_row, adv in zip(samples, advantage.ravel(), strict=True)
+                if adv != 0 or (step == 1 and sample_row is samples[0])
+            ]
+            dp = args.chips // args.tp
+
+            def eval_chunk(items, denom):
+                nonlocal clipped_tokens, log_ratio_sum, scored_tokens
+                total_grad = jax.tree.map(jnp.zeros_like, factors)
+                chunk_loss = 0.
+                if dp == 1:
+                    for sample_row, adv in items:
+                        prompt, response, old, *_ = sample_row
+                        size = len(prompt) + len(response)
+                        width = min(2 ** (size - 1).bit_length(), cfg_width(args))
+                        tokens = np.zeros(width, np.int32)
+                        tokens[:size] = np.concatenate((prompt, response))
+                        mask = np.zeros(width - 1, bool)
+                        mask[len(prompt) - 1:size - 1] = True
+                        logp = np.zeros(width - 1, np.float32)
+                        logp[mask] = old
+                        (loss, (clipped, log_ratio)), grad = gradient(factors, base, other, tokens, mask, logp, np.float32(adv))
+                        clipped_tokens += int(clipped)
+                        log_ratio_sum += float(log_ratio)
+                        scored_tokens += len(response)
+                        total_grad = accumulate(total_grad, grad, denom)
+                        chunk_loss += float(loss)
+                    return total_grad, chunk_loss
+                # Sort by total length so dp-way microbatches share compact widths.
+                ordered = sorted(items, key=lambda pair: len(pair[0][0]) + len(pair[0][1]))
+                for start in range(0, len(ordered), dp):
+                    group = ordered[start:start + dp]
+                    max_size = max(len(sr[0]) + len(sr[1]) for sr, _ in group)
+                    width = max(512, min(2 ** (max_size - 1).bit_length(), cfg_width(args)))
+                    tokens = np.zeros((dp, width), np.int32)
+                    mask = np.zeros((dp, width - 1), bool)
+                    logp = np.zeros((dp, width - 1), np.float32)
+                    advs = np.zeros(dp, np.float32)
+                    weights = np.zeros(dp, np.float32)
+                    for slot, (sample_row, adv) in enumerate(group):
+                        prompt, response, old, *_ = sample_row
+                        size = len(prompt) + len(response)
+                        tokens[slot, :size] = np.concatenate((prompt, response))
+                        mask[slot, len(prompt) - 1:size - 1] = True
+                        logp[slot, len(prompt) - 1:size - 1] = old
+                        advs[slot] = adv
+                        weights[slot] = 1.0
+                        scored_tokens += len(response)
+                    (loss, (clipped, log_ratio)), grad = gradient(factors, base, other, tokens, mask, logp, advs, weights)
+                    clipped_tokens += int(clipped)
+                    log_ratio_sum += float(log_ratio)
+                    total_grad = accumulate(total_grad, grad, denom)
+                    chunk_loss += float(loss)
+                return total_grad, chunk_loss
+
+            ppo_epochs = getattr(args, "ppo_epochs", 1)
+            mini_batches = getattr(args, "mini_batches", 1)
+            multi_update = ppo_epochs > 1 or mini_batches > 1
+            if not active:
+                total = jax.tree.map(jnp.zeros_like, factors)
+                factors, state, diagnostics = apply(factors, state, total)
+                norm, update_norm, layer_norms = jax.device_get(diagnostics)
+                loss_value = 0.
+                updates = 1
+            elif not multi_update:
+                denom = np.float32(args.batch_size * args.generations)
+                total, chunk_loss = eval_chunk(active, denom)
+                loss_value = chunk_loss / len(samples)
+                factors, state, diagnostics = apply(factors, state, total)
+                norm, update_norm, layer_norms = jax.device_get(diagnostics)
+                updates = 1
+            else:
+                loss_sum = 0.
+                loss_count = 0
+                norm_sum = 0.
+                update_norm_sum = 0.
+                updates = 0
+                for epoch in range(ppo_epochs):
+                    order = np.random.default_rng([args.seed, step, epoch]).permutation(len(active))
+                    n_mb = min(mini_batches, len(active))
+                    for chunk in np.array_split(order, n_mb):
+                        chunk_items = [active[int(idx)] for idx in chunk]
+                        denom = np.float32(len(chunk_items))
+                        total, chunk_loss = eval_chunk(chunk_items, denom)
+                        loss_sum += chunk_loss
+                        loss_count += len(chunk_items)
+                        factors, state, diagnostics = apply(factors, state, total)
+                        mb_norm, mb_update_norm, layer_norms = jax.device_get(diagnostics)
+                        if not np.isfinite(float(mb_norm)):
+                            raise FloatingPointError("Nonfinite GRPO update")
+                        norm_sum += float(mb_norm)
+                        update_norm_sum += float(mb_update_norm)
+                        updates += 1
+                loss_value = loss_sum / max(1, loss_count)
+                norm = norm_sum / max(1, updates)
+                update_norm = update_norm_sum / max(1, updates)
             if not np.isfinite(float(norm)) or not np.isfinite(loss_value):
                 raise FloatingPointError("Nonfinite GRPO update")
+            log("optimizer_updates", updates, "train", step)
             for name, value in {
                 "update_norm": update_norm, "learning_rate": args.learning_rate,
                 "scored_tokens": scored_tokens, "rollout_and_verification_seconds": rollout_seconds,

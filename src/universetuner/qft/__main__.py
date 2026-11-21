@@ -235,6 +235,12 @@ def parser() -> argparse.ArgumentParser:
                                help="a finalized rollout directory (or run prefix) to replay for the next step")
             train.add_argument("--hours", type=float,
                                help="save and stop at a step boundary within a training time budget")
+            train.add_argument("--ppo-epochs", type=positive, default=1,
+                               help="number of PPO/GRPO gradient epochs per rollout batch")
+            train.add_argument("--mini-batches", type=positive, default=1,
+                               help="number of mini-batch optimizer updates per PPO epoch")
+            train.add_argument("--grad-clip", type=float, default=0.0,
+                               help="global gradient norm clipping threshold (0 disables)")
 
     return cli
 
