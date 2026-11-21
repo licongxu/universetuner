@@ -669,11 +669,15 @@ def training_loop(args, archive, train, val, tokenizer, rollout, sampling, base,
             if not timed and (evaluate or step < args.steps):
                 sync()
             if evaluate and not timed:
-                # Stream evaluation by question so 2,560 long responses fit in host memory.
+                # Batch validation questions up to rollout concurrency so all TPU chips stay saturated.
+                q_batch = max(1, concurrency // args.eval_generations)
                 means = []
-                for number, row in enumerate(val):
-                    evaluation = sample([row], args.eval_generations, f"val-{number:02d}", step)
-                    means.append(float(np.mean([s[3] for s in evaluation])))
+                for start in range(0, len(val), q_batch):
+                    chunk = val[start:start + q_batch]
+                    evaluation = sample(chunk, args.eval_generations, f"val-{start:02d}", step)
+                    for q_idx in range(len(chunk)):
+                        q_scores = [s[3] for s in evaluation[q_idx * args.eval_generations:(q_idx + 1) * args.eval_generations]]
+                        means.append(float(np.mean(q_scores)))
                 score = float(np.mean(means))
                 log(f"mean_at_{args.eval_generations}", score, "validation", step)
                 archive.upload(archive.write_json(f"validation-{step:05d}.json", {
