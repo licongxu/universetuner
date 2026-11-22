@@ -850,6 +850,7 @@ def main():
                     )
 
                 if vllm_needs_sync:
+                    release_vllm_for_training(rollout, base)
                     sync_vllm_after_training(rollout, base, factors)
                     vllm_needs_sync = False
 
