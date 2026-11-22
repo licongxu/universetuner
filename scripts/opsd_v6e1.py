@@ -974,188 +974,214 @@ def main():
                     else float(os.environ.get("QFT_DEADLINE_EPOCH", "inf"))
                 )
                 step_history = []
+                completed_step = step
+                last_saved_step = step if args.resume_from else -1
 
-                while step < args.steps:
-                    step_t0 = time.monotonic()
-                    step += 1
-
-                    # Stage 1: Sync updated LoRA weights (for step > 1) and generate Student rollouts
-                    sync_sec = 0.0
-                    if vllm_needs_sync:
-                        s0 = time.monotonic()
-                        sync_vllm_after_training(rollout, base, factors)
-                        sync_sec = time.monotonic() - s0
-                        vllm_needs_sync = False
-                        print(f"[step {step}] Synced LoRA & restored vLLM in {sync_sec:.1f}s | {hbm_summary(dev)}", flush=True)
-
-                    rows_batch = [train_rows[i] for i in batch_indices(step, args.batch_size, len(train_rows), args.seed)]
-                    requested = [r for r in rows_batch for _ in range(args.generations)]
-                    samples, rollout_sec = run_rollout_batch(requested, "train", step)
-
-                    gen_lens = [len(s["tokens"]) for s in samples]
-                    total_gen_toks = sum(gen_lens)
-                    rollout_tok_s = total_gen_toks / max(rollout_sec, 1e-3)
-                    train_reward = float(np.mean([s["reward"] for s in samples]))
-                    train_trunc = float(np.mean([s["truncated"] for s in samples]))
-                    train_ext_fail = float(np.mean([s["extraction_failed"] for s in samples]))
-                    train_leak = float(np.mean([s["leaked"] for s in samples]))
-                    print(
-                        f"[step {step}/{args.steps}] Rollout {rollout_sec:.1f}s | n={len(samples)} "
-                        f"reward={train_reward:.3f} leak={train_leak:.1%} mean_len={np.mean(gen_lens):.0f} max_len={max(gen_lens)} "
-                        f"({rollout_tok_s:.1f} tok/s) | {hbm_summary(dev)}",
-                        flush=True,
-                    )
-
-                    # Free vLLM KV cache + unrolled decoder weights before Teacher/Student
-                    release_vllm_for_training(rollout, base)
-                    vllm_needs_sync = True
-
-                    # Stage 2 & 3: Teacher Scoring + Student LoRA Backward (micro_batch=1, grad_accum)
-                    total_grad = jax.tree.map(jnp.zeros_like, factors)
-                    if args.distill_filter == "wrong_only":
-                        valid_samples = [s for s in samples if len(s["tokens"]) > 0 and s["reward"] < 0.5]
-                    else:
-                        valid_samples = [s for s in samples if len(s["tokens"]) > 0]
-                    denom = np.float32(max(1, len(valid_samples)))
-                    loss_sum = kl_sum = t_total = s_total = 0.0
-                    for idx_s, s in enumerate(valid_samples):
-                        loss, kl_val, grad, t_sec, s_sec, wt, ws, cw = run_one_sequence_opsd(
-                            s["row"]["student_ids"], s["row"]["teacher_ids"], s["tokens"], factors, ema_factors
-                        )
-                        s["loss"] = loss
-                        s["kl"] = kl_val
-                        s["width_T"] = wt
-                        s["width_S"] = ws
-                        total_grad = accumulate(total_grad, grad, denom)
-                        loss_sum += loss
-                        kl_sum += kl_val
-                        t_total += t_sec
-                        s_total += s_sec
-
-                    if valid_samples:
-                        factors, opt_state, g_norm, u_norm, a_norm = apply_update(factors, opt_state, total_grad)
+                def save_emergency_checkpoint():
+                    if args.no_checkpoints or completed_step <= 0 or completed_step == last_saved_step:
+                        return
+                    emergency_path = f"{ckpt_root}/checkpoints/{completed_step}"
+                    try:
+                        snap = dict(step=completed_step, adapters=factors, optimizer=opt_state, best_val=best_val)
                         if ema_factors is not None:
-                            ema_factors = update_ema(ema_factors, factors)
-                        g_norm_f, u_norm_f, a_norm_f = float(g_norm), float(u_norm), float(a_norm)
-                        mean_loss = loss_sum / len(valid_samples)
-                        mean_kl = kl_sum / len(valid_samples)
-                        if not (math.isfinite(g_norm_f) and math.isfinite(mean_loss)):
-                            raise FloatingPointError(f"Non-finite OPSD update at step {step}: loss={mean_loss}, grad={g_norm_f}")
-                    else:
-                        g_norm_f = u_norm_f = mean_loss = mean_kl = 0.0
-                        a_norm_f = float(optax.tree.norm(factors))
-
-                    save_rollout_shard(samples, "train", step)
-
-                    step_sec = time.monotonic() - step_t0
-                    hbm_cur, hbm_peak, _ = hbm_stats_gb(dev)
-                    step_history.append({
-                        "step": step,
-                        "step_sec": step_sec,
-                        "rollout_sec": rollout_sec,
-                        "teacher_sec": t_total,
-                        "student_sec": s_total,
-                        "sync_sec": sync_sec,
-                        "gen_tokens": total_gen_toks,
-                        "rollout_tok_per_sec": rollout_tok_s,
-                    })
-                    # Compute steady-state speed estimate (drop first 2 warmup/compile steps if available)
-                    steady = step_history[2:] if len(step_history) > 2 else step_history
-                    avg_step_sec = float(np.mean([h["step_sec"] for h in steady]))
-                    avg_rollout_sec = float(np.mean([h["rollout_sec"] for h in steady]))
-                    avg_train_sec = float(np.mean([h["teacher_sec"] + h["student_sec"] for h in steady]))
-                    avg_tok_s = float(np.mean([h["rollout_tok_per_sec"] for h in steady]))
-                    eta_1epoch_hr = (avg_step_sec * steps_per_epoch) / 3600.0
-                    eta_3epoch_hr = eta_1epoch_hr * 3.0
-                    eta_remaining_min = (avg_step_sec * (args.steps - step)) / 60.0
-
-                    for name, val_num in {
-                        "loss": mean_loss,
-                        "kl": mean_kl,
-                        "reward_mean": train_reward,
-                        "truncation_rate": train_trunc,
-                        "extraction_fail_rate": train_ext_fail,
-                        "leakage_rate": train_leak,
-                        "mean_resp_len": float(np.mean(gen_lens)),
-                        "max_resp_len": float(max(gen_lens)),
-                        "generated_tokens": float(total_gen_toks),
-                        "grad_norm": g_norm_f,
-                        "update_norm": u_norm_f,
-                        "adapter_norm": a_norm_f,
-                        "rollout_seconds": rollout_sec,
-                        "rollout_tok_per_sec": rollout_tok_s,
-                        "teacher_seconds": t_total,
-                        "student_seconds": s_total,
-                        "sync_seconds": sync_sec,
-                        "step_seconds": step_sec,
-                        "hbm_cur_gb": hbm_cur,
-                        "hbm_peak_gb": hbm_peak,
-                        "distilled_count": float(len(valid_samples)),
-                        "eta_1epoch_hours": eta_1epoch_hr,
-                    }.items():
-                        log_scalar(name, val_num, "train", step)
-
-                    timed = time.time() + avg_step_sec >= deadline
-                    do_eval = args.eval_every > 0 and (step % args.eval_every == 0 or step == args.steps)
-                    do_save = not args.no_checkpoints and (
-                        step == 1 or step % args.save_every == 0 or step == args.steps or do_eval or timed
-                    )
-                    ckpt_path = f"{ckpt_root}/checkpoints/{step}" if do_save else None
-                    if do_save:
-                        checkpointer.save(ckpt_path, make_snapshot())
+                            snap["ema_adapters"] = ema_factors
+                        checkpointer.save(emergency_path, snap)
                         checkpointer.wait_until_finished()
-                        print(f"[step {step}] Saved checkpoint -> {ckpt_path}", flush=True)
+                        writer.flush()
+                        archive.publish()
+                        print(f"[emergency] Saved last completed step={completed_step} -> {emergency_path}", flush=True)
+                    except Exception as save_exc:
+                        print(f"[emergency] Failed to save checkpoint at step={completed_step}: {save_exc}", flush=True)
 
-                    speed_report = {
-                        "step": step,
-                        "target_steps": args.steps,
-                        "steady_sample_count": len(steady),
-                        "avg_step_seconds": avg_step_sec,
-                        "avg_rollout_seconds": avg_rollout_sec,
-                        "avg_teacher_student_seconds": avg_train_sec,
-                        "avg_rollout_tok_per_sec": avg_tok_s,
-                        "steps_per_epoch": steps_per_epoch,
-                        "estimated_1_epoch_hours": eta_1epoch_hr,
-                        "estimated_3_epochs_hours": eta_3epoch_hr,
-                        "estimated_100_steps_hours": (avg_step_sec * 100.0) / 3600.0,
-                        "estimated_remaining_minutes": eta_remaining_min,
-                        "estimated_cost_1_epoch_usd_spot": eta_1epoch_hr * 1.35,
-                        "hbm_peak_gb": hbm_peak,
-                    }
-                    archive.upload(archive.write_json("speed_benchmark.json", speed_report))
-                    archive.upload(archive.write_json("progress.json", {
-                        "step": step,
-                        "target": args.steps,
-                        "loss": mean_loss,
-                        "kl": mean_kl,
-                        "train_reward": train_reward,
-                        "best_val_reward": best_val,
-                        "checkpoint": ckpt_path,
-                        "step_seconds": step_sec,
-                        "eta_remaining_minutes": eta_remaining_min,
-                    }))
-                    writer.flush()
-                    archive.publish()
+                try:
+                    while step < args.steps:
+                        step_t0 = time.monotonic()
+                        step += 1
 
-                    print(
-                        f"[step {step}/{args.steps}] DONE {step_sec:.1f}s (roll={rollout_sec:.1f}s T={t_total:.1f}s S={s_total:.1f}s) | "
-                        f"loss={mean_loss:.5f} kl={mean_kl:.5f} reward={train_reward:.3f} grad={g_norm_f:.4f} | "
-                        f"ETA_rem={eta_remaining_min:.1f}m | 1-epoch≈{eta_1epoch_hr:.2f}h (~${eta_1epoch_hr*1.35:.2f}) | {hbm_summary(dev)}",
-                        flush=True,
-                    )
+                        # Stage 1: Sync updated LoRA weights (for step > 1) and generate Student rollouts
+                        sync_sec = 0.0
+                        if vllm_needs_sync:
+                            s0 = time.monotonic()
+                            sync_vllm_after_training(rollout, base, factors)
+                            sync_sec = time.monotonic() - s0
+                            vllm_needs_sync = False
+                            print(f"[step {step}] Synced LoRA & restored vLLM in {sync_sec:.1f}s | {hbm_summary(dev)}", flush=True)
 
-                    if do_eval and not timed:
-                        s0 = time.monotonic()
-                        sync_vllm_after_training(rollout, base, factors)
-                        vllm_needs_sync = False
-                        print(f"[val step {step}] Synced LoRA in {time.monotonic() - s0:.1f}s", flush=True)
-                        run_validation(step, ckpt_path)
+                        rows_batch = [train_rows[i] for i in batch_indices(step, args.batch_size, len(train_rows), args.seed)]
+                        requested = [r for r in rows_batch for _ in range(args.generations)]
+                        samples, rollout_sec = run_rollout_batch(requested, "train", step)
 
-                    if timed and step < args.steps:
-                        archive.final_state = "time_limit"
-                        print(f"[stop] Reached soft time limit at step {step}/{args.steps}", flush=True)
-                        break
+                        gen_lens = [len(s["tokens"]) for s in samples]
+                        total_gen_toks = sum(gen_lens)
+                        rollout_tok_s = total_gen_toks / max(rollout_sec, 1e-3)
+                        train_reward = float(np.mean([s["reward"] for s in samples]))
+                        train_trunc = float(np.mean([s["truncated"] for s in samples]))
+                        train_ext_fail = float(np.mean([s["extraction_failed"] for s in samples]))
+                        train_leak = float(np.mean([s["leaked"] for s in samples]))
+                        print(
+                            f"[step {step}/{args.steps}] Rollout {rollout_sec:.1f}s | n={len(samples)} "
+                            f"reward={train_reward:.3f} leak={train_leak:.1%} mean_len={np.mean(gen_lens):.0f} max_len={max(gen_lens)} "
+                            f"({rollout_tok_s:.1f} tok/s) | {hbm_summary(dev)}",
+                            flush=True,
+                        )
 
+                        # Free vLLM KV cache + unrolled decoder weights before Teacher/Student
+                        release_vllm_for_training(rollout, base)
+                        vllm_needs_sync = True
+
+                        # Stage 2 & 3: Teacher Scoring + Student LoRA Backward (micro_batch=1, grad_accum)
+                        total_grad = jax.tree.map(jnp.zeros_like, factors)
+                        if args.distill_filter == "wrong_only":
+                            valid_samples = [s for s in samples if len(s["tokens"]) > 0 and s["reward"] < 0.5]
+                        else:
+                            valid_samples = [s for s in samples if len(s["tokens"]) > 0]
+                        denom = np.float32(max(1, len(valid_samples)))
+                        loss_sum = kl_sum = t_total = s_total = 0.0
+                        for idx_s, s in enumerate(valid_samples):
+                            loss, kl_val, grad, t_sec, s_sec, wt, ws, cw = run_one_sequence_opsd(
+                                s["row"]["student_ids"], s["row"]["teacher_ids"], s["tokens"], factors, ema_factors
+                            )
+                            s["loss"] = loss
+                            s["kl"] = kl_val
+                            s["width_T"] = wt
+                            s["width_S"] = ws
+                            total_grad = accumulate(total_grad, grad, denom)
+                            loss_sum += loss
+                            kl_sum += kl_val
+                            t_total += t_sec
+                            s_total += s_sec
+
+                        if valid_samples:
+                            new_factors, new_opt_state, g_norm, u_norm, a_norm = apply_update(factors, opt_state, total_grad)
+                            g_norm_f, u_norm_f, a_norm_f = float(g_norm), float(u_norm), float(a_norm)
+                            mean_loss = loss_sum / len(valid_samples)
+                            mean_kl = kl_sum / len(valid_samples)
+                            if not (math.isfinite(g_norm_f) and math.isfinite(mean_loss)):
+                                raise FloatingPointError(f"Non-finite OPSD update at step {step}: loss={mean_loss}, grad={g_norm_f}")
+                            factors, opt_state = new_factors, new_opt_state
+                            if ema_factors is not None:
+                                ema_factors = update_ema(ema_factors, factors)
+                        else:
+                            g_norm_f = u_norm_f = mean_loss = mean_kl = 0.0
+                            a_norm_f = float(optax.tree.norm(factors))
+                        completed_step = step
+
+                        save_rollout_shard(samples, "train", step)
+
+                        step_sec = time.monotonic() - step_t0
+                        hbm_cur, hbm_peak, _ = hbm_stats_gb(dev)
+                        step_history.append({
+                            "step": step,
+                            "step_sec": step_sec,
+                            "rollout_sec": rollout_sec,
+                            "teacher_sec": t_total,
+                            "student_sec": s_total,
+                            "sync_sec": sync_sec,
+                            "gen_tokens": total_gen_toks,
+                            "rollout_tok_per_sec": rollout_tok_s,
+                        })
+                        # Compute steady-state speed estimate (drop first 2 warmup/compile steps if available)
+                        steady = step_history[2:] if len(step_history) > 2 else step_history
+                        avg_step_sec = float(np.mean([h["step_sec"] for h in steady]))
+                        avg_rollout_sec = float(np.mean([h["rollout_sec"] for h in steady]))
+                        avg_train_sec = float(np.mean([h["teacher_sec"] + h["student_sec"] for h in steady]))
+                        avg_tok_s = float(np.mean([h["rollout_tok_per_sec"] for h in steady]))
+                        eta_1epoch_hr = (avg_step_sec * steps_per_epoch) / 3600.0
+                        eta_3epoch_hr = eta_1epoch_hr * 3.0
+                        eta_remaining_min = (avg_step_sec * (args.steps - step)) / 60.0
+
+                        for name, val_num in {
+                            "loss": mean_loss,
+                            "kl": mean_kl,
+                            "reward_mean": train_reward,
+                            "truncation_rate": train_trunc,
+                            "extraction_fail_rate": train_ext_fail,
+                            "leakage_rate": train_leak,
+                            "mean_resp_len": float(np.mean(gen_lens)),
+                            "max_resp_len": float(max(gen_lens)),
+                            "generated_tokens": float(total_gen_toks),
+                            "grad_norm": g_norm_f,
+                            "update_norm": u_norm_f,
+                            "adapter_norm": a_norm_f,
+                            "rollout_seconds": rollout_sec,
+                            "rollout_tok_per_sec": rollout_tok_s,
+                            "teacher_seconds": t_total,
+                            "student_seconds": s_total,
+                            "sync_seconds": sync_sec,
+                            "step_seconds": step_sec,
+                            "hbm_cur_gb": hbm_cur,
+                            "hbm_peak_gb": hbm_peak,
+                            "distilled_count": float(len(valid_samples)),
+                            "eta_1epoch_hours": eta_1epoch_hr,
+                        }.items():
+                            log_scalar(name, val_num, "train", step)
+
+                        timed = time.time() + avg_step_sec >= deadline
+                        do_eval = args.eval_every > 0 and (step % args.eval_every == 0 or step == args.steps)
+                        do_save = not args.no_checkpoints and (
+                            step == 1 or step % args.save_every == 0 or step == args.steps or do_eval or timed
+                        )
+                        ckpt_path = f"{ckpt_root}/checkpoints/{step}" if do_save else None
+                        if do_save:
+                            checkpointer.save(ckpt_path, make_snapshot())
+                            checkpointer.wait_until_finished()
+                            last_saved_step = step
+                            print(f"[step {step}] Saved checkpoint -> {ckpt_path}", flush=True)
+
+                        speed_report = {
+                            "step": step,
+                            "target_steps": args.steps,
+                            "steady_sample_count": len(steady),
+                            "avg_step_seconds": avg_step_sec,
+                            "avg_rollout_seconds": avg_rollout_sec,
+                            "avg_teacher_student_seconds": avg_train_sec,
+                            "avg_rollout_tok_per_sec": avg_tok_s,
+                            "steps_per_epoch": steps_per_epoch,
+                            "estimated_1_epoch_hours": eta_1epoch_hr,
+                            "estimated_3_epochs_hours": eta_3epoch_hr,
+                            "estimated_100_steps_hours": (avg_step_sec * 100.0) / 3600.0,
+                            "estimated_remaining_minutes": eta_remaining_min,
+                            "estimated_cost_1_epoch_usd_spot": eta_1epoch_hr * 1.35,
+                            "hbm_peak_gb": hbm_peak,
+                        }
+                        archive.upload(archive.write_json("speed_benchmark.json", speed_report))
+                        archive.upload(archive.write_json("progress.json", {
+                            "step": step,
+                            "target": args.steps,
+                            "loss": mean_loss,
+                            "kl": mean_kl,
+                            "train_reward": train_reward,
+                            "best_val_reward": best_val,
+                            "checkpoint": ckpt_path,
+                            "step_seconds": step_sec,
+                            "eta_remaining_minutes": eta_remaining_min,
+                        }))
+                        writer.flush()
+                        archive.publish()
+
+                        print(
+                            f"[step {step}/{args.steps}] DONE {step_sec:.1f}s (roll={rollout_sec:.1f}s T={t_total:.1f}s S={s_total:.1f}s) | "
+                            f"loss={mean_loss:.5f} kl={mean_kl:.5f} reward={train_reward:.3f} grad={g_norm_f:.4f} | "
+                            f"ETA_rem={eta_remaining_min:.1f}m | 1-epoch≈{eta_1epoch_hr:.2f}h (~${eta_1epoch_hr*1.35:.2f}) | {hbm_summary(dev)}",
+                            flush=True,
+                        )
+
+                        if do_eval and not timed:
+                            s0 = time.monotonic()
+                            sync_vllm_after_training(rollout, base, factors)
+                            vllm_needs_sync = False
+                            print(f"[val step {step}] Synced LoRA in {time.monotonic() - s0:.1f}s", flush=True)
+                            run_validation(step, ckpt_path)
+
+                        if timed and step < args.steps:
+                            archive.final_state = "time_limit"
+                            print(f"[stop] Reached soft time limit at step {step}/{args.steps}", flush=True)
+                            break
+
+
+                except BaseException:
+                    save_emergency_checkpoint()
+                    raise
 
 if __name__ == "__main__":
     main()
