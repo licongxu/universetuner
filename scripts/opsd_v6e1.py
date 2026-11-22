@@ -750,8 +750,8 @@ def main():
             comp_width = bucket_width(resp_len, max_comp_aligned, align=tile)
             s_start = len(student_ids) - 1
             t_start = len(teacher_ids) - 1
-            width_s = bucket_width(s_start + comp_width, max_train_width, align=tile)
-            width_t = bucket_width(t_start + comp_width, max_train_width, align=tile)
+            width_s = bucket_width(len(student_ids) + comp_width, max_train_width, align=tile)
+            width_t = bucket_width(len(teacher_ids) + comp_width, max_train_width, align=tile)
 
             s_tokens = np.zeros(width_s, dtype=np.int32)
             s_tokens[: len(student_ids)] = student_ids
