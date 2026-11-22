@@ -115,6 +115,12 @@ def make_argparser() -> argparse.ArgumentParser:
 
     p.add_argument("--teacher-mode", choices=("fixed", "dynamic", "ema"), default="ema")
     p.add_argument("--ema-decay", type=float, default=0.98)
+    p.add_argument(
+        "--distill-filter",
+        choices=("all", "wrong_only"),
+        default="all",
+        help="all: distill every trajectory; wrong_only: only distill reward==0 trajectories (protect correct ones)",
+    )
     p.add_argument("--objective", choices=("topk_jsd", "topk_fkl", "sampled"), default="topk_jsd")
     p.add_argument("--top-k", type=int, default=64)
     p.add_argument("--jsd-beta", type=float, default=0.5, help="Weight on teacher KL in JSD (0.5=symmetric JSD)")
@@ -900,7 +906,10 @@ def main():
 
                     # Stage 2 & 3: Teacher Scoring + Student LoRA Backward (micro_batch=1, grad_accum)
                     total_grad = jax.tree.map(jnp.zeros_like, factors)
-                    valid_samples = [s for s in samples if len(s["tokens"]) > 0]
+                    if args.distill_filter == "wrong_only":
+                        valid_samples = [s for s in samples if len(s["tokens"]) > 0 and s["reward"] < 0.5]
+                    else:
+                        valid_samples = [s for s in samples if len(s["tokens"]) > 0]
                     denom = np.float32(max(1, len(valid_samples)))
                     loss_sum = kl_sum = t_total = s_total = 0.0
                     for idx_s, s in enumerate(valid_samples):
@@ -917,14 +926,18 @@ def main():
                         t_total += t_sec
                         s_total += s_sec
 
-                    factors, opt_state, g_norm, u_norm, a_norm = apply_update(factors, opt_state, total_grad)
-                    if ema_factors is not None:
-                        ema_factors = update_ema(ema_factors, factors)
-                    g_norm_f, u_norm_f, a_norm_f = float(g_norm), float(u_norm), float(a_norm)
-                    mean_loss = loss_sum / max(1, len(valid_samples))
-                    mean_kl = kl_sum / max(1, len(valid_samples))
-                    if not (math.isfinite(g_norm_f) and math.isfinite(mean_loss)):
-                        raise FloatingPointError(f"Non-finite OPSD update at step {step}: loss={mean_loss}, grad={g_norm_f}")
+                    if valid_samples:
+                        factors, opt_state, g_norm, u_norm, a_norm = apply_update(factors, opt_state, total_grad)
+                        if ema_factors is not None:
+                            ema_factors = update_ema(ema_factors, factors)
+                        g_norm_f, u_norm_f, a_norm_f = float(g_norm), float(u_norm), float(a_norm)
+                        mean_loss = loss_sum / len(valid_samples)
+                        mean_kl = kl_sum / len(valid_samples)
+                        if not (math.isfinite(g_norm_f) and math.isfinite(mean_loss)):
+                            raise FloatingPointError(f"Non-finite OPSD update at step {step}: loss={mean_loss}, grad={g_norm_f}")
+                    else:
+                        g_norm_f = u_norm_f = mean_loss = mean_kl = 0.0
+                        a_norm_f = float(optax.tree.norm(factors))
 
                     save_rollout_shard(samples, "train", step)
 
@@ -970,6 +983,7 @@ def main():
                         "step_seconds": step_sec,
                         "hbm_cur_gb": hbm_cur,
                         "hbm_peak_gb": hbm_peak,
+                        "distilled_count": float(len(valid_samples)),
                         "eta_1epoch_hours": eta_1epoch_hr,
                     }.items():
                         log_scalar(name, val_num, "train", step)
