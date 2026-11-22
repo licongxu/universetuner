@@ -21,12 +21,34 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import time
 from unittest.mock import patch
 
 import numpy as np
 import pyarrow.parquet as pq
 import yaml
+
+LEAKAGE_RE = re.compile(
+    r"reference solution|provided solution|given solution|internal_notes|"
+    r"background scratchwork|problem description and a reference",
+    re.I,
+)
+
+
+def anti_leakage_teacher_prompt(question: str, reference: str) -> str:
+    """Place reference notes first with strict anti-leakage rules and end with the exact question."""
+    return (
+        "You are solving a physics problem. Below are hidden internal notes containing a verified "
+        "derivation and implementation for your private understanding ONLY.\n"
+        "CRITICAL RULES:\n"
+        "1. Derive the solution completely from scratch in your own words.\n"
+        "2. NEVER mention, quote, acknowledge, or allude to any 'reference solution', 'provided solution', "
+        "'internal notes', or 'given answer' — write exactly as if only the problem statement were given.\n\n"
+        f"<internal_notes>\n{reference}\n</internal_notes>\n\n"
+        "Now solve the following problem completely independently:\n\n"
+        f"{question}"
+    )
 
 
 def bucket_width(length: int, max_width: int, align: int = 512) -> int:
@@ -113,20 +135,31 @@ def make_argparser() -> argparse.ArgumentParser:
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--distill-temperature", type=float, default=1.0)
 
-    p.add_argument("--teacher-mode", choices=("fixed", "dynamic", "ema"), default="ema")
+    p.add_argument("--teacher-mode", choices=("fixed", "dynamic", "ema"), default="fixed")
     p.add_argument("--ema-decay", type=float, default=0.98)
+    p.add_argument(
+        "--teacher-prompt",
+        choices=("anti_leak", "legacy"),
+        default="anti_leak",
+        help="anti_leak: hidden internal_notes + strict no-reference rules ending with exact question; legacy: original privileged_question",
+    )
     p.add_argument(
         "--distill-filter",
         choices=("all", "wrong_only"),
-        default="all",
+        default="wrong_only",
         help="all: distill every trajectory; wrong_only: only distill reward==0 trajectories (protect correct ones)",
     )
-    p.add_argument("--objective", choices=("topk_jsd", "topk_fkl", "sampled"), default="topk_jsd")
+    p.add_argument(
+        "--objective",
+        choices=("student_topk_rkl", "topk_jsd", "topk_fkl", "sampled"),
+        default="student_topk_rkl",
+        help="student_topk_rkl: dense Reverse KL on Student Top-K (immune to Teacher meta-token injection)",
+    )
     p.add_argument("--top-k", type=int, default=64)
     p.add_argument("--jsd-beta", type=float, default=0.5, help="Weight on teacher KL in JSD (0.5=symmetric JSD)")
     p.add_argument("--tile-size", type=int, default=256, help="Output head tiling chunk size")
 
-    p.add_argument("--learning-rate", type=float, default=5e-5)
+    p.add_argument("--learning-rate", type=float, default=2e-5)
     p.add_argument("--grad-clip", type=float, default=1.0)
     p.add_argument("--seed", type=int, default=42)
 
@@ -143,17 +176,27 @@ def make_argparser() -> argparse.ArgumentParser:
     return p
 
 
-def load_opsd_split(data_dir: Path, split: str, tokenizer, *, difficulty: str, max_prompt: int, max_teacher_prompt: int):
+def load_opsd_split(
+    data_dir: Path,
+    split: str,
+    tokenizer,
+    *,
+    difficulty: str,
+    max_prompt: int,
+    max_teacher_prompt: int,
+    teacher_prompt_style: str = "anti_leak",
+):
     from universetuner.qft.data import format_prompt
     from universetuner.qft.opsd import privileged_question
 
+    prompt_fn = anti_leakage_teacher_prompt if teacher_prompt_style == "anti_leak" else privileged_question
     rows = []
     skipped = 0
     for row in pq.read_table(data_dir / f"{split}.parquet").to_pylist():
         if difficulty != "all" and not row["key"].startswith(f"{difficulty}/"):
             continue
         s_ids = tokenizer.encode(format_prompt(tokenizer, row["question"]), add_special_tokens=False)
-        t_text = format_prompt(tokenizer, privileged_question(row["question"], row["expert"]))
+        t_text = format_prompt(tokenizer, prompt_fn(row["question"], row["expert"]))
         t_ids = tokenizer.encode(t_text, add_special_tokens=False)
         if len(s_ids) > max_prompt or len(t_ids) > max_teacher_prompt:
             skipped += 1
@@ -300,10 +343,12 @@ def main():
     train_rows, train_skipped = load_opsd_split(
         args.data, "train", tokenizer,
         difficulty=args.difficulty, max_prompt=args.max_prompt, max_teacher_prompt=args.max_teacher_prompt,
+        teacher_prompt_style=args.teacher_prompt,
     )
     val_rows, val_skipped = load_opsd_split(
         args.data, "validation", tokenizer,
         difficulty=args.difficulty, max_prompt=args.max_prompt, max_teacher_prompt=args.max_teacher_prompt,
+        teacher_prompt_style=args.teacher_prompt,
     )
     if args.val_subset > 0 and len(val_rows) > args.val_subset:
         val_order = np.random.default_rng(args.seed).permutation(len(val_rows))[: args.val_subset]
@@ -480,6 +525,43 @@ def main():
             comp_h = jax.lax.dynamic_slice(hidden, (comp_start, 0), (comp_width, hidden.shape[-1]))
             return decoder, embedding, comp_h
 
+        def student_proposal_fn(adapter, weights, other_state, tokens, comp_start, resp_ids):
+            """Extract Student's own Top-K token indices (closed-book support, immune to Teacher meta-tokens)."""
+            model = nnx.merge(graph, merged(weights, adapter, scale), other_state)
+            comp_width = resp_ids.shape[0]
+            decoder, embedding, comp_h = _extract_comp_hidden(model, tokens, comp_start, comp_width)
+            h_tiles = comp_h.reshape(comp_width // tile, tile, comp_h.shape[-1])
+
+            def topk_idx_tile(h):
+                logits = decoder.apply_output_head(embedding, h[None], True, "train")[0].astype(jnp.float32) * inv_temp
+                _, idx = jax.lax.top_k(logits, k=top_k)
+                return idx.astype(jnp.int32)
+
+            idx_all = jax.lax.map(topk_idx_tile, h_tiles)
+            return jax.lax.stop_gradient(idx_all.reshape(comp_width, top_k))
+
+        def teacher_score_on_idx_fn(weights, teacher_adapter, other_state, tokens, comp_start, s_idx):
+            """Score Student's Top-K indices under Teacher (exact conditional log-probs on Student's Top-K)."""
+            w_eff = merged(weights, teacher_adapter, scale) if teacher_adapter is not None else weights
+            model = nnx.merge(graph, w_eff, other_state)
+            comp_width = s_idx.shape[0]
+            decoder, embedding, comp_h = _extract_comp_hidden(model, tokens, comp_start, comp_width)
+            h_tiles = comp_h.reshape(comp_width // tile, tile, comp_h.shape[-1])
+            idx_tiles = s_idx.reshape(comp_width // tile, tile, top_k)
+
+            def score_idx_tile(inp):
+                h, tidx = inp
+                logits = decoder.apply_output_head(embedding, h[None], True, "train")[0].astype(jnp.float32) * inv_temp
+                t_top_logits = jnp.take_along_axis(logits, tidx, axis=-1)
+                t_lp = jax.nn.log_softmax(t_top_logits, axis=-1)
+                return jax.nn.log_softmax(jnp.maximum(t_lp, -20.0), axis=-1)
+
+            logp_all = jax.lax.map(score_idx_tile, (h_tiles, idx_tiles))
+            return (
+                jax.lax.stop_gradient(s_idx),
+                jax.lax.stop_gradient(logp_all.reshape(comp_width, top_k)),
+            )
+
         def teacher_score_fn(weights, teacher_adapter, other_state, tokens, comp_start, resp_ids):
             w_eff = merged(weights, teacher_adapter, scale) if teacher_adapter is not None else weights
             model = nnx.merge(graph, w_eff, other_state)
@@ -547,34 +629,45 @@ def main():
 
             @jax.checkpoint
             def loss_tile_topk(inp):
-                h, tidx, tlp_bf16, m = inp
+                h, tidx, tlp_in, m = inp
                 logits = decoder.apply_output_head(embedding, h[None], True, "train")[0].astype(jnp.float32) * inv_temp
-                lse = jax.nn.logsumexp(logits, axis=-1, keepdims=True)
-                s_top_lp = jnp.take_along_axis(logits, tidx, axis=-1) - lse
-                t_top_lp = tlp_bf16.astype(jnp.float32)
-                t_top_p = jnp.exp(t_top_lp)
-                s_top_p = jnp.exp(s_top_lp)
-                t_tail_p = jnp.clip(1.0 - jnp.sum(t_top_p, axis=-1), 1e-7, 1.0)
-                s_tail_p = jnp.clip(1.0 - jnp.sum(s_top_p, axis=-1), 1e-7, 1.0)
-                t_tail_lp = jnp.log(t_tail_p)
-                s_tail_lp = jnp.log(s_tail_p)
 
-                if objective_name == "topk_fkl":
-                    tok_loss = (
-                        jnp.sum(t_top_p * (t_top_lp - s_top_lp), axis=-1)
-                        + t_tail_p * (t_tail_lp - s_tail_lp)
-                    )
+                if objective_name == "student_topk_rkl":
+                    # Exact renormalized Reverse KL D_KL(p_S || p_T) on Student's own Top-K support.
+                    # Invariant to Teacher's out-of-support mass (including privileged meta-tokens),
+                    # strictly >= 0, zero tail-entropy explosion, and zero meta-token injection.
+                    s_top_logits = jnp.take_along_axis(logits, tidx, axis=-1)
+                    s_renorm_lp = jax.nn.log_softmax(s_top_logits, axis=-1)
+                    s_renorm_p = jnp.exp(s_renorm_lp)
+                    t_renorm_lp = tlp_in.astype(jnp.float32)
+                    tok_loss = jnp.sum(s_renorm_p * (s_renorm_lp - t_renorm_lp), axis=-1)
                     tok_kl = tok_loss
                 else:
-                    t_all_lp = jnp.concatenate([t_top_lp, t_tail_lp[:, None]], axis=-1)
-                    s_all_lp = jnp.concatenate([s_top_lp, s_tail_lp[:, None]], axis=-1)
-                    t_all_p = jnp.concatenate([t_top_p, t_tail_p[:, None]], axis=-1)
-                    s_all_p = jnp.concatenate([s_top_p, s_tail_p[:, None]], axis=-1)
-                    m_lp = jnp.logaddexp(t_all_lp + jnp.log(beta), s_all_lp + jnp.log(1.0 - beta))
-                    kl_t = jnp.sum(t_all_p * (t_all_lp - m_lp), axis=-1)
-                    kl_s = jnp.sum(s_all_p * (s_all_lp - m_lp), axis=-1)
-                    tok_loss = beta * kl_t + (1.0 - beta) * kl_s
-                    tok_kl = tok_loss
+                    lse = jax.nn.logsumexp(logits, axis=-1, keepdims=True)
+                    s_top_lp = jnp.take_along_axis(logits, tidx, axis=-1) - lse
+                    t_top_lp = tlp_in.astype(jnp.float32)
+                    t_top_p = jnp.exp(t_top_lp)
+                    s_top_p = jnp.exp(s_top_lp)
+                    t_tail_p = jnp.clip(1.0 - jnp.sum(t_top_p, axis=-1), 1e-7, 1.0)
+                    s_tail_p = jnp.clip(1.0 - jnp.sum(s_top_p, axis=-1), 1e-7, 1.0)
+                    t_tail_lp = jnp.log(t_tail_p)
+                    s_tail_lp = jnp.log(s_tail_p)
+                    if objective_name == "topk_fkl":
+                        tok_loss = (
+                            jnp.sum(t_top_p * (t_top_lp - s_top_lp), axis=-1)
+                            + t_tail_p * (t_tail_lp - s_tail_lp)
+                        )
+                        tok_kl = tok_loss
+                    else:
+                        t_all_lp = jnp.concatenate([t_top_lp, t_tail_lp[:, None]], axis=-1)
+                        s_all_lp = jnp.concatenate([s_top_lp, s_tail_lp[:, None]], axis=-1)
+                        t_all_p = jnp.concatenate([t_top_p, t_tail_p[:, None]], axis=-1)
+                        s_all_p = jnp.concatenate([s_top_p, s_tail_p[:, None]], axis=-1)
+                        m_lp = jnp.logaddexp(t_all_lp + jnp.log(beta), s_all_lp + jnp.log(1.0 - beta))
+                        kl_t = jnp.sum(t_all_p * (t_all_lp - m_lp), axis=-1)
+                        kl_s = jnp.sum(s_all_p * (s_all_lp - m_lp), axis=-1)
+                        tok_loss = beta * kl_t + (1.0 - beta) * kl_s
+                        tok_kl = tok_loss
 
                 return (
                     jnp.where(m, tok_loss, 0.0).sum(),
@@ -585,6 +678,8 @@ def main():
             denom = jnp.maximum(comp_mask.sum(), 1.0)
             return losses.sum() / denom, kls.sum() / denom
 
+        student_prop_jit = jax.jit(student_proposal_fn)
+        teacher_on_idx_jit = jax.jit(teacher_score_on_idx_fn)
         teacher_jit = jax.jit(teacher_score_fn)
         student_vg_jit = jax.jit(jax.value_and_grad(student_loss_fn, has_aux=True))
 
@@ -674,7 +769,11 @@ def main():
             t_adapter = None if args.teacher_mode == "fixed" else (cur_ema if args.teacher_mode == "ema" else cur_factors)
 
             t_t0 = time.monotonic()
-            target = teacher_jit(base, t_adapter, other, t_tokens, np.int32(t_start), resp_padded)
+            if objective_name == "student_topk_rkl":
+                s_idx = student_prop_jit(cur_factors, base, other, s_tokens, np.int32(s_start), resp_padded)
+                target = teacher_on_idx_jit(base, t_adapter, other, t_tokens, np.int32(t_start), s_idx)
+            else:
+                target = teacher_jit(base, t_adapter, other, t_tokens, np.int32(t_start), resp_padded)
             jax.block_until_ready(target)
             t_sec = time.monotonic() - t_t0
 
@@ -780,6 +879,7 @@ def main():
                                 and (len(toks_arr) == 0 or int(toks_arr[-1]) != tokenizer.eos_token_id)
                             )
                             ext_fail = not bool(code_block(txt))
+                            leaked = bool(LEAKAGE_RE.search(txt))
                             samples.append({
                                 "row": row,
                                 "tokens": toks_arr,
@@ -787,6 +887,7 @@ def main():
                                 "reward": float(rew),
                                 "truncated": bool(truncated),
                                 "extraction_failed": bool(ext_fail),
+                                "leaked": bool(leaked),
                             })
                     return samples, time.monotonic() - r_t0
 
@@ -801,6 +902,7 @@ def main():
                                 "reward": s["reward"],
                                 "truncated": s["truncated"],
                                 "extraction_failed": s["extraction_failed"],
+                                "leaked": s.get("leaked", False),
                                 "loss": s.get("loss"),
                                 "kl": s.get("kl"),
                                 "width_T": s.get("width_T"),
@@ -818,12 +920,14 @@ def main():
                     mean_r = float(rewards.mean())
                     trunc_rate = float(np.mean([s["truncated"] for s in val_samples]))
                     ext_fail_rate = float(np.mean([s["extraction_failed"] for s in val_samples]))
+                    leak_rate = float(np.mean([s["leaked"] for s in val_samples]))
                     tok_s = sum(lens) / max(val_sec, 1e-3)
                     for name, val_num in {
                         "reward_mean": mean_r,
                         "mean_resp_len": float(np.mean(lens)),
                         "truncation_rate": trunc_rate,
                         "extraction_fail_rate": ext_fail_rate,
+                        "leakage_rate": leak_rate,
                         "eval_seconds": val_sec,
                         "eval_tok_per_sec": tok_s,
                     }.items():
@@ -835,6 +939,7 @@ def main():
                         "mean_resp_len": float(np.mean(lens)),
                         "truncation_rate": trunc_rate,
                         "extraction_fail_rate": ext_fail_rate,
+                        "leakage_rate": leak_rate,
                         "eval_seconds": val_sec,
                         "eval_tok_per_sec": tok_s,
                         "per_problem": {s["row"]["key"]: s["reward"] for s in val_samples},
@@ -850,7 +955,7 @@ def main():
                     archive.publish()
                     print(
                         f"[val step {idx}] reward={mean_r:.4f} (best={best_val:.4f}) | "
-                        f"mean_len={np.mean(lens):.0f} trunc={trunc_rate:.1%} ext_fail={ext_fail_rate:.1%} | "
+                        f"mean_len={np.mean(lens):.0f} trunc={trunc_rate:.1%} ext_fail={ext_fail_rate:.1%} leak={leak_rate:.1%} | "
                         f"{val_sec:.1f}s ({tok_s:.1f} tok/s)",
                         flush=True,
                     )
@@ -893,9 +998,10 @@ def main():
                     train_reward = float(np.mean([s["reward"] for s in samples]))
                     train_trunc = float(np.mean([s["truncated"] for s in samples]))
                     train_ext_fail = float(np.mean([s["extraction_failed"] for s in samples]))
+                    train_leak = float(np.mean([s["leaked"] for s in samples]))
                     print(
                         f"[step {step}/{args.steps}] Rollout {rollout_sec:.1f}s | n={len(samples)} "
-                        f"reward={train_reward:.3f} mean_len={np.mean(gen_lens):.0f} max_len={max(gen_lens)} "
+                        f"reward={train_reward:.3f} leak={train_leak:.1%} mean_len={np.mean(gen_lens):.0f} max_len={max(gen_lens)} "
                         f"({rollout_tok_s:.1f} tok/s) | {hbm_summary(dev)}",
                         flush=True,
                     )
@@ -969,6 +1075,7 @@ def main():
                         "reward_mean": train_reward,
                         "truncation_rate": train_trunc,
                         "extraction_fail_rate": train_ext_fail,
+                        "leakage_rate": train_leak,
                         "mean_resp_len": float(np.mean(gen_lens)),
                         "max_resp_len": float(max(gen_lens)),
                         "generated_tokens": float(total_gen_toks),

@@ -7,12 +7,15 @@
 1. **Student Rollout（LoRA ON, vLLM-TPU）**：
    - 使用 `rollout_hbm=0.88`（含常驻基地权重），为 `max_model_len=17920` 留出约 `11.09 GB` KV cache（支持 8–9 并发）。
    - 生成结束后通过 `release_vllm_for_training()` 显式释放 KV cache 及 unrolled decoder 权重（绕过 Tunix `delete_state_buffers` 因 scanned/unrolled 层名不一致导致的 7.2 GB 权重泄漏），HBM 立即回落至 `~8.3 GB`。
-2. **Teacher Scoring（`stop_gradient`）**：
-   - 支持 `ema`（推荐，EMA LoRA 随 Student 共演化）、`fixed`（LoRA OFF）和 `dynamic`（LoRA ON）。
-   - 使用 `attention=autoselected`（TPU Splash Attention）+ 仅对 completion 段做分块 `apply_output_head(tile=256)`，只保存 `top_k=64`（indices + logprobs）和全词表 `logsumexp`，避免 20K 序列全词表 logits OOM。
+2. **Student-Support Top-K Reverse KL（防特权上下文泄露）**：
+   - 默认 `--objective student_topk_rkl` + `--teacher-prompt anti_leak` + `--teacher-mode fixed` + `--distill-filter wrong_only` + `--learning-rate 2e-5`。
+   - **治本机制**：先用闭卷 Student 前向提取自身 `top_k=64` 候选 token 集合，再让 Teacher（在 `<internal_notes>` + 严禁提及参考答案的 `anti_leak` prompt 下）仅在这 64 个闭卷候选上计算条件分布 $\tilde{p}_T$，并最小化重归一化 Reverse KL $D_{\mathrm{KL}}(\tilde{p}_S \| \tilde{p}_T)$。由于任何闭卷支持集之外的特权元话语（如 `"reference solution"`）梯度恒为 0，从数学上彻底杜绝特权上下文泄露与尾部分布熵爆炸；同时通过 `wrong_only` 门控仅蒸馏答错轨迹，保护已答对样本不被退化。
+   - 亦保留 `ema` / `dynamic` teacher 与 `topk_jsd` / `topk_fkl` / `sampled` 目标用于对照消融。
+   - 使用 `attention=autoselected`（TPU Splash Attention）+ 仅对 completion 段做分块 `apply_output_head(tile=256)`，避免 20K 序列全词表 logits OOM。
 3. **Student Training（LoRA ON, AdamW）**：
    - 复用 `paper_grpo.py` 函数式 LoRA（`r=16, alpha=32`, 29.49M 参数）与 `sft.py` 32 GB remat 补丁（GDN chunk scan checkpoint + Qwen3.5 子层 `@nnx.remat`）。
    - 按序列桶宽（`bucket_width`）`micro_batch=1` + 梯度累积更新 AdamW，峰值常驻 HBM 仅 `~9 GB`。
+   - 实时监控并向 TensorBoard / GCS 上报 `leakage_rate`（闭卷输出提及参考答案的比例）。
 4. **安全回同步**：
    - `sync_vllm_after_training()` 先写入 merged LoRA 权重到 vLLM，立刻释放临时 merged 权重，再重建 KV cache，避免 32 GB 峰值撞顶。
 
@@ -22,25 +25,27 @@
 
 位于 [`finetune/create_qft_opsd_v6e1.sh`](../finetune/create_qft_opsd_v6e1.sh) 与 [`finetune/startup-qft-opsd-v6e1.sh`](../finetune/startup-qft-opsd-v6e1.sh)：
 
-### 提交 6 小时 Flex Start 任务（推荐 EU `europe-west4-a` 或 US `us-east5-a` / `us-east5-b`）
+### 提交 12 小时 Flex Start 任务（推荐 EU `europe-west4-a` 或 US `us-east5-a` / `us-east5-b`）
 ```bash
 ./finetune/create_qft_opsd_v6e1.sh \
   --zone europe-west4-a \
-  --name opsd-easy-v6e1-ema-jsd-001 \
-  --steps 30 \
-  --hours 6 \
-  --save-every 5
+  --name opsd-easy-v6e1-rkl-v2-001 \
+  --steps 128 \
+  --hours 12 \
+  --save-every 10 \
+  --eval-every 20
 ```
 
-### 断点续训（例如从 30 步续跑到 128 步 = 1 epoch）
+### 断点续训
 ```bash
 ./finetune/create_qft_opsd_v6e1.sh \
   --zone europe-west4-a \
-  --name opsd-easy-v6e1-ema-jsd-002 \
+  --name opsd-easy-v6e1-rkl-v2-002 \
   --steps 128 \
   --hours 10 \
-  --save-every 5 \
-  --resume-from gs://tpu_2026_local_llm/finetune_detail/qft/opsd-easy-v6e1-ema-jsd-001
+  --save-every 10 \
+  --eval-every 20 \
+  --resume-from gs://tpu_2026_local_llm/finetune_detail/qft/opsd-easy-v6e1-rkl-v2-001
 ```
 
 ### 改用 Spot（如果 Flex Start 排队较久）
